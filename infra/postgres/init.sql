@@ -1,5 +1,5 @@
 -- ====================================================================
--- OmniDispatch PostgreSQL Initialization Script
+-- RideBook PostgreSQL Initialization Script
 -- Auto-executed on first container startup
 -- ====================================================================
 
@@ -116,9 +116,9 @@ CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events(status, created_a
 -- SHA-256 salted format handled by shared/src/auth.js ("demo_salt:...")
 INSERT INTO users (id, email, password_hash, full_name, role, phone)
 VALUES
-  ('11111111-1111-1111-1111-111111111111', 'rider@omnidispatch.io', 'plain:password123', 'Aarav Rider', 'RIDER', '+91-9800000001'),
-  ('22222222-2222-2222-2222-222222222222', 'driver@omnidispatch.io', 'plain:password123', 'Vikram Driver', 'DRIVER', '+91-9800000002'),
-  ('33333333-3333-3333-3333-333333333333', 'admin@omnidispatch.io', 'plain:password123', 'Meera OpsAdmin', 'ADMIN', '+91-9800000003')
+  ('11111111-1111-1111-1111-111111111111', 'rider@ridebook.io', 'plain:password123', 'Aarav Rider', 'RIDER', '+91-9800000001'),
+  ('22222222-2222-2222-2222-222222222222', 'driver@ridebook.io', 'plain:password123', 'Vikram Driver', 'DRIVER', '+91-9800000002'),
+  ('33333333-3333-3333-3333-333333333333', 'admin@ridebook.io', 'plain:password123', 'Meera OpsAdmin', 'ADMIN', '+91-9800000003')
 ON CONFLICT (email) DO NOTHING;
 
 INSERT INTO drivers (id, vehicle_type, vehicle_plate, is_online, rating)

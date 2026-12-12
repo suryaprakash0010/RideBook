@@ -1,29 +1,29 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: omnidispatch-postgres
+    container_name: ridebook-postgres
     restart: unless-stopped
     mem_limit: 256m
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-omnidispatch}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-omnidispatch_pass}
-      POSTGRES_DB: ${POSTGRES_DB:-omnidispatch}
+      POSTGRES_USER: ${POSTGRES_USER:-ridebook}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ridebook_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-ridebook}
     ports:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omnidispatch} -d ${POSTGRES_DB:-omnidispatch}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ridebook} -d ${POSTGRES_DB:-ridebook}"]
       interval: 10s
       timeout: 5s
       retries: 5
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
   mongodb:
     image: mongo:7
-    container_name: omnidispatch-mongo
+    container_name: ridebook-mongo
     restart: unless-stopped
     mem_limit: 384m
     ports:
@@ -36,11 +36,11 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
   redis:
     image: redis:7-alpine
-    container_name: omnidispatch-redis
+    container_name: ridebook-redis
     restart: unless-stopped
     mem_limit: 128m
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
@@ -54,16 +54,16 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
-    container_name: omnidispatch-rabbitmq
+    container_name: ridebook-rabbitmq
     restart: unless-stopped
     mem_limit: 384m
     environment:
-      RABBITMQ_DEFAULT_USER: omnidispatch
-      RABBITMQ_DEFAULT_PASS: omnidispatch_pass
+      RABBITMQ_DEFAULT_USER: ridebook
+      RABBITMQ_DEFAULT_PASS: ridebook_pass
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -75,11 +75,11 @@ services:
       timeout: 10s
       retries: 5
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v24.1.4
-    container_name: omnidispatch-redpanda
+    container_name: ridebook-redpanda
     restart: unless-stopped
     mem_limit: 768m
     command:
@@ -108,11 +108,11 @@ services:
       timeout: 10s
       retries: 10
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
   redpanda-console:
     image: docker.redpanda.com/redpandadata/console:v2.5.2
-    container_name: omnidispatch-redpanda-console
+    container_name: ridebook-redpanda-console
     restart: unless-stopped
     mem_limit: 128m
     depends_on:
@@ -128,11 +128,11 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
   nginx:
     image: nginx:1.27-alpine
-    container_name: omnidispatch-nginx
+    container_name: ridebook-nginx
     restart: unless-stopped
     mem_limit: 64m
     ports:
@@ -147,7 +147,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - omnidispatch-net
+      - ridebook-net
 
 volumes:
   postgres_data:
@@ -157,5 +157,5 @@ volumes:
   redpanda_data:
 
 networks:
-  omnidispatch-net:
+  ridebook-net:
     driver: bridge
