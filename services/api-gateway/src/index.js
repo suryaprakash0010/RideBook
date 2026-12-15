@@ -27,6 +27,15 @@ app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cors({ origin: true, credentials: true }));
 app.use(metrics.middleware);
 
+app.get('/', (_req, res) => {
+  res.json({
+    service: SERVICE_NAME,
+    status: 'ok',
+    health: '/health',
+    api: '/api',
+  });
+});
+
 // Optional JWT extraction for every request (strict enforcement on protected routes below)
 function jwtMiddleware(req, _res, next) {
   const authHeader = req.headers.authorization;
