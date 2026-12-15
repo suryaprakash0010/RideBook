@@ -92,8 +92,8 @@ app.use('/api/auth', express.json(), createAuthRouter({ pgPool }));
 app.get('/api/system/status', async (_req, res) => {
   const targets = [
     { name: 'api-gateway', url: `http://localhost:${config.ports.apiGateway}` },
-    { name: 'ws-gateway-1', url: `http://localhost:${config.ports.wsGateway1}` },
-    { name: 'ws-gateway-2', url: `http://localhost:${config.ports.wsGateway2}` },
+    { name: 'ws-gateway-1', url: process.env.WS_GATEWAY_1_URL || `http://localhost:${config.ports.wsGateway1}` },
+    { name: 'ws-gateway-2', url: process.env.WS_GATEWAY_2_URL || `http://localhost:${config.ports.wsGateway2}` },
     { name: 'location-service', url: config.services.location },
     { name: 'dispatch-service', url: config.services.dispatch },
     { name: 'order-service', url: config.services.order },

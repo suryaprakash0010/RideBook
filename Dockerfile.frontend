@@ -1,0 +1,39 @@
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+ARG APP_WORKSPACE
+ARG APP_DIR
+ARG VITE_API_BASE_URL=http://localhost:8080/api
+ARG VITE_WS_URL=http://localhost:8080
+
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ENV VITE_WS_URL=$VITE_WS_URL
+
+COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
+COPY services/api-gateway/package.json ./services/api-gateway/
+COPY services/ws-gateway/package.json ./services/ws-gateway/
+COPY services/location-service/package.json ./services/location-service/
+COPY services/dispatch-service/package.json ./services/dispatch-service/
+COPY services/order-service/package.json ./services/order-service/
+COPY services/tracking-service/package.json ./services/tracking-service/
+COPY services/notification-worker/package.json ./services/notification-worker/
+COPY apps/rider-portal/package.json ./apps/rider-portal/
+COPY apps/driver-simulator/package.json ./apps/driver-simulator/
+COPY apps/ops-admin-dashboard/package.json ./apps/ops-admin-dashboard/
+
+RUN npm ci
+
+COPY ${APP_DIR} ./${APP_DIR}
+
+RUN npm --workspace=${APP_WORKSPACE} run build
+
+FROM nginx:1.27-alpine
+
+ARG APP_DIR
+
+COPY infra/nginx/nginx.frontend.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/${APP_DIR}/dist /usr/share/nginx/html
+
+EXPOSE 80

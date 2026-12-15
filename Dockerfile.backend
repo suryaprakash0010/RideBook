@@ -1,0 +1,29 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copy root & workspace manifests first for deterministic dependency caching
+COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
+COPY services/api-gateway/package.json ./services/api-gateway/
+COPY services/ws-gateway/package.json ./services/ws-gateway/
+COPY services/location-service/package.json ./services/location-service/
+COPY services/dispatch-service/package.json ./services/dispatch-service/
+COPY services/order-service/package.json ./services/order-service/
+COPY services/tracking-service/package.json ./services/tracking-service/
+COPY services/notification-worker/package.json ./services/notification-worker/
+COPY apps/rider-portal/package.json ./apps/rider-portal/
+COPY apps/driver-simulator/package.json ./apps/driver-simulator/
+COPY apps/ops-admin-dashboard/package.json ./apps/ops-admin-dashboard/
+
+RUN npm ci --omit=dev
+
+# Copy shared core and all backend services
+COPY shared ./shared
+COPY services ./services
+
+RUN mkdir -p /app/services/invoices && chown -R node:node /app/services/invoices
+
+USER node
+
+CMD ["node", "services/api-gateway/src/index.js"]

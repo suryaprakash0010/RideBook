@@ -1,0 +1,511 @@
+x-backend-env: &backend-env
+  NODE_ENV: ${NODE_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  JWT_SECRET: ${JWT_SECRET:-ridebook_super_secret_dev_key_change_in_prod}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_USER: ${POSTGRES_USER:-ridebook}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ridebook_pass}
+  POSTGRES_DB: ${POSTGRES_DB:-ridebook}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-ridebook}:${POSTGRES_PASSWORD:-ridebook_pass}@postgres:5432/${POSTGRES_DB:-ridebook}
+  MONGO_URI: mongodb://mongodb:27017/ridebook
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_URL: redis://redis:6379
+  KAFKA_BROKERS: redpanda:9092
+  KAFKA_CLIENT_ID: ${KAFKA_CLIENT_ID:-ridebook}
+  RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ridebook}:${RABBITMQ_DEFAULT_PASS:-ridebook_pass}@rabbitmq:5672
+  LOCATION_SERVICE_URL: http://location-service:4020
+  DISPATCH_SERVICE_URL: http://dispatch-service:4030
+  ORDER_SERVICE_URL: http://order-service:4040
+  TRACKING_SERVICE_URL: http://tracking-service:4050
+  NOTIFICATION_WORKER_URL: http://notification-worker:4060
+  WS_GATEWAY_URL: http://nginx
+  WS_GATEWAY_1_URL: http://ws-gateway-1:4011
+  WS_GATEWAY_2_URL: http://ws-gateway-2:4012
+  OSRM_BASE_URL: ${OSRM_BASE_URL:-https://router.project-osrm.org}
+  H3_RESOLUTION: ${H3_RESOLUTION:-8}
+  DRIVER_HEARTBEAT_TTL_SEC: ${DRIVER_HEARTBEAT_TTL_SEC:-60}
+  DISPATCH_LOCK_TTL_SEC: ${DISPATCH_LOCK_TTL_SEC:-15}
+  OFFER_TIMEOUT_MS: ${OFFER_TIMEOUT_MS:-15000}
+  UNPAID_CANCEL_TIMEOUT_MS: ${UNPAID_CANCEL_TIMEOUT_MS:-600000}
+  BREADCRUMB_FLUSH_INTERVAL_MS: ${BREADCRUMB_FLUSH_INTERVAL_MS:-30000}
+  OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-1000}
+  RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+  RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-1000}
+  CIRCUIT_BREAKER_TIMEOUT_MS: ${CIRCUIT_BREAKER_TIMEOUT_MS:-8000}
+
+services:
+  # ====================================================================
+  # 1. Infrastructure: Databases, Cache & Message Brokers
+  # ====================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: ridebook-postgres
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ridebook}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ridebook_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-ridebook}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ridebook} -d ${POSTGRES_DB:-ridebook}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ridebook-net
+
+  mongodb:
+    image: mongo:7
+    container_name: ridebook-mongo
+    restart: unless-stopped
+    mem_limit: 384m
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ridebook-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ridebook-redis
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ridebook-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ridebook-rabbitmq
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-ridebook}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-ridebook_pass}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    networks:
+      - ridebook-net
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.1.4
+    container_name: ridebook-redpanda
+    restart: unless-stopped
+    mem_limit: 768m
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8083,external://0.0.0.0:18083
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+      - --smp 1
+      - --memory 512M
+      - --mode dev-container
+      - --default-log-level=warn
+    ports:
+      - "19092:19092"
+      - "18082:18082"
+      - "9644:9644"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks:
+      - ridebook-net
+
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.5.2
+    container_name: ridebook-redpanda-console
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "8081:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/admin/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ridebook-net
+
+  # ====================================================================
+  # 2. Backend Microservices (Wait for Infra Health)
+  # ====================================================================
+  location-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-location-service
+    restart: on-failure
+    command: ["node", "services/location-service/src/index.js"]
+    environment:
+      <<: *backend-env
+      PORT: 4020
+    ports:
+      - "4020:4020"
+    depends_on:
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4020/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  dispatch-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-dispatch-service
+    restart: on-failure
+    command: ["node", "services/dispatch-service/src/index.js"]
+    environment:
+      <<: *backend-env
+      PORT: 4030
+    ports:
+      - "4030:4030"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4030/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  order-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-order-service
+    restart: on-failure
+    command: ["node", "services/order-service/src/index.js"]
+    environment:
+      <<: *backend-env
+      PORT: 4040
+    ports:
+      - "4040:4040"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4040/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  tracking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-tracking-service
+    restart: on-failure
+    command: ["node", "services/tracking-service/src/index.js"]
+    environment:
+      <<: *backend-env
+      PORT: 4050
+    ports:
+      - "4050:4050"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4050/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  notification-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-notification-worker
+    restart: on-failure
+    command: ["node", "services/notification-worker/src/index.js"]
+    environment:
+      <<: *backend-env
+      PORT: 4060
+    ports:
+      - "4060:4060"
+    volumes:
+      - invoices_data:/app/services/invoices
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4060/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  ws-gateway-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-ws-gateway-1
+    restart: on-failure
+    command: ["node", "services/ws-gateway/src/index.js"]
+    environment:
+      <<: *backend-env
+      INSTANCE_ID: ws-gateway-1
+      PORT: 4011
+    ports:
+      - "4011:4011"
+    depends_on:
+      redis:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4011/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  ws-gateway-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-ws-gateway-2
+    restart: on-failure
+    command: ["node", "services/ws-gateway/src/index.js"]
+    environment:
+      <<: *backend-env
+      INSTANCE_ID: ws-gateway-2
+      PORT: 4012
+    ports:
+      - "4012:4012"
+    depends_on:
+      redis:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4012/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: ridebook-backend:latest
+    container_name: ridebook-api-gateway
+    restart: on-failure
+    command: ["node", "services/api-gateway/src/index.js"]
+    environment:
+      <<: *backend-env
+      PORT: 4000
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      dispatch-service:
+        condition: service_healthy
+      location-service:
+        condition: service_healthy
+      tracking-service:
+        condition: service_healthy
+      notification-worker:
+        condition: service_healthy
+      ws-gateway-1:
+        condition: service_healthy
+      ws-gateway-2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  # ====================================================================
+  # 3. Edge Proxy (Nginx)
+  # ====================================================================
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ridebook-nginx
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "8080:80"
+    volumes:
+      - ./infra/nginx/nginx.docker.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      ws-gateway-1:
+        condition: service_healthy
+      ws-gateway-2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    networks:
+      - ridebook-net
+
+  # ====================================================================
+  # 4. Frontend Portals (Built Vite SPAs served via Nginx)
+  # ====================================================================
+  rider-portal:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        APP_WORKSPACE: "@ridebook/rider-portal"
+        APP_DIR: apps/rider-portal
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api}
+        VITE_WS_URL: ${VITE_WS_URL:-http://localhost:8080}
+    image: ridebook-rider-portal:latest
+    container_name: ridebook-rider-portal
+    restart: unless-stopped
+    ports:
+      - "5177:80"
+    depends_on:
+      nginx:
+        condition: service_healthy
+    networks:
+      - ridebook-net
+
+  driver-simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        APP_WORKSPACE: "@ridebook/driver-simulator"
+        APP_DIR: apps/driver-simulator
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api}
+        VITE_WS_URL: ${VITE_WS_URL:-http://localhost:8080}
+    image: ridebook-driver-simulator:latest
+    container_name: ridebook-driver-simulator
+    restart: unless-stopped
+    ports:
+      - "5178:80"
+    depends_on:
+      nginx:
+        condition: service_healthy
+    networks:
+      - ridebook-net
+
+  ops-admin-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        APP_WORKSPACE: "@ridebook/ops-admin-dashboard"
+        APP_DIR: apps/ops-admin-dashboard
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api}
+        VITE_WS_URL: ${VITE_WS_URL:-http://localhost:8080}
+    image: ridebook-ops-admin-dashboard:latest
+    container_name: ridebook-ops-admin-dashboard
+    restart: unless-stopped
+    ports:
+      - "5179:80"
+    depends_on:
+      nginx:
+        condition: service_healthy
+    networks:
+      - ridebook-net
+
+volumes:
+  postgres_data:
+  mongo_data:
+  redis_data:
+  rabbitmq_data:
+  redpanda_data:
+  invoices_data:
+
+networks:
+  ridebook-net:
+    driver: bridge
