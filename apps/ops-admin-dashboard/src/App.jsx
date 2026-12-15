@@ -12,14 +12,14 @@ import {
 } from 'lucide-react';
 
 const SERVICES = [
-  { name: 'API Gateway', port: 8080, url: 'http://localhost:8080/health' },
+  { name: 'API Gateway', port: 4000, url: 'http://localhost:4000/health' },
   { name: 'WS Gateway 1', port: 4011, url: 'http://localhost:4011/health' },
   { name: 'WS Gateway 2', port: 4012, url: 'http://localhost:4012/health' },
-  { name: 'Location Service', port: 4001, url: 'http://localhost:4001/health' },
-  { name: 'Dispatch Service', port: 4002, url: 'http://localhost:4002/health' },
-  { name: 'Order Service', port: 4003, url: 'http://localhost:4003/health' },
-  { name: 'Tracking Service', port: 4004, url: 'http://localhost:4004/health' },
-  { name: 'Notification Worker', port: 4005, url: 'http://localhost:4005/health' },
+  { name: 'Location Service', port: 4020, url: 'http://localhost:4020/health' },
+  { name: 'Dispatch Service', port: 4030, url: 'http://localhost:4030/health' },
+  { name: 'Order Service', port: 4040, url: 'http://localhost:4040/health' },
+  { name: 'Tracking Service', port: 4050, url: 'http://localhost:4050/health' },
+  { name: 'Notification Worker', port: 4060, url: 'http://localhost:4060/health' },
 ];
 
 const HUBS = [
