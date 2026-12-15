@@ -15,6 +15,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import BrandLogo from './BrandLogo';
 
 export default function Navbar({ activeServiceTab, onServiceTabChange }) {
   const { user, logout, notifications, markAllNotificationsRead } = useApp();
@@ -56,14 +57,8 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         {/* Left: Brand + Service Tabs */}
         <div className="flex items-center gap-6 sm:gap-8">
-          <Link
-            to="/"
-            className="flex items-center gap-2 text-xl font-bold tracking-tight text-black"
-          >
-            <span className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center">
-              <Car className="w-4 h-4" />
-            </span>
-            <span>RideBook</span>
+          <Link to="/" className="flex items-center">
+            <BrandLogo />
           </Link>
 
           <nav className="hidden md:flex items-center gap-1 h-16">

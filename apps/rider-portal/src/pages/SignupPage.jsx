@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Car, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
+import BrandLogo from '../components/BrandLogo';
 import SmoothButton from '../components/SmoothButton';
 import { useApp } from '../context/AppContext';
 
@@ -25,12 +26,11 @@ export default function SignupPage() {
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-neutral-50 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md rounded-2xl bg-white border border-neutral-200 p-8 shadow-sm">
-        <div className="flex items-center gap-2.5 mb-6">
-          <span className="w-9 h-9 rounded-xl bg-black text-white flex items-center justify-center">
-            <Car className="w-5 h-5" />
-          </span>
-          <span className="text-xl font-bold text-neutral-900">RideBook</span>
-        </div>
+        <BrandLogo
+          className="flex items-center gap-2.5 mb-6"
+          imgClassName="h-8 w-auto"
+          textClassName="text-xl font-bold text-neutral-900"
+        />
 
         <h1 className="text-2xl font-bold text-neutral-900 tracking-tight">Create your account</h1>
         <p className="text-sm text-neutral-500 mt-1">

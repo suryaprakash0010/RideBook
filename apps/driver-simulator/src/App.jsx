@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet';
 import { io } from 'socket.io-client';
 import {
-  Car,
   Power,
   Navigation,
   MapPin,
@@ -661,16 +660,14 @@ export default function App() {
   }
 
   function handleToggleOnline() {
-    setOnline((prev) => {
-      const next = !prev;
-      if (!next) {
-        setOffer(null);
-        addToast('You are offline', 'Removed from active dispatch.', 'info');
-      } else {
-        addToast('You are online', 'Ready to receive ride & courier requests.', 'success');
-      }
-      return next;
-    });
+    const next = !online;
+    setOnline(next);
+    if (!next) {
+      setOffer(null);
+      addToast('You are offline', 'Removed from active dispatch.', 'info');
+    } else {
+      addToast('You are online', 'Ready to receive ride & courier requests.', 'success');
+    }
   }
 
   async function handleAcceptOffer() {
@@ -784,9 +781,11 @@ export default function App() {
       <header className="sticky top-0 z-40 bg-white border-b border-neutral-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center">
-              <Car className="w-4 h-4" />
-            </span>
+            <img
+              src="/logo.png"
+              alt="RideBook"
+              className="h-7 w-auto object-contain shrink-0"
+            />
             <span className="text-lg font-bold tracking-tight">RideBook Driver</span>
           </div>
 
