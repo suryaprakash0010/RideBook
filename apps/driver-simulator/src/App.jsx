@@ -12,21 +12,21 @@ import {
   Star,
 } from 'lucide-react';
 
-const DEFAULT_DRIVER_POS = { lat: 25.598, lng: 85.136 };
+const DEFAULT_DRIVER_POS = { lat: 26.9124, lng: 75.7873 };
 
 const SAMPLE_OFFER = {
   id: 'ORD-90412',
   type: 'RIDE',
   rider: 'Surya Prakash',
   rating: '4.9',
-  pickup: 'NIFT Patna, Mithapur',
-  dropoff: 'Patna Junction, Fraser Road',
-  pickupLat: 25.5882,
-  pickupLng: 85.1342,
-  dropoffLat: 25.6033,
-  dropoffLng: 85.1376,
-  fare: 128,
-  distance: '3.8 km',
+  pickup: 'MI Road, Jaipur',
+  dropoff: 'Station Road, Ajmer',
+  pickupLat: 26.9124,
+  pickupLng: 75.7873,
+  dropoffLat: 26.4499,
+  dropoffLng: 74.6399,
+  fare: 1280,
+  distance: '135 km',
 };
 
 function createCarIcon() {
@@ -55,8 +55,8 @@ export default function App() {
   const [activeTrip, setActiveTrip] = useState(null);
   const [tripStage, setTripStage] = useState('IDLE'); // IDLE | EN_ROUTE | ARRIVED | IN_PROGRESS
   const [completedTrips, setCompletedTrips] = useState([
-    { id: 'ORD-90388', route: 'Gandhi Maidan → Patna Airport', fare: 210, time: '1h ago' },
-    { id: 'ORD-90341', route: 'Patliputra Stn → Boring Road', fare: 145, time: '3h ago' },
+    { id: 'ORD-90388', route: 'Udaipur → Chittorgarh', fare: 1120, time: '1h ago' },
+    { id: 'ORD-90341', route: 'Bhilwara → Jodhpur', fare: 1850, time: '3h ago' },
   ]);
 
   const mapElRef = useRef(null);
@@ -262,7 +262,7 @@ export default function App() {
               </p>
               <p className="text-xs text-neutral-500">
                 {online
-                  ? 'Stay in high-demand areas like Patna Junction.'
+                  ? 'Stay in high-demand areas like Jaipur & Udaipur.'
                   : 'Go online to start receiving ride requests.'}
               </p>
               {online && (
