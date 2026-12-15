@@ -170,18 +170,20 @@ export default function App() {
 
   const [token, setToken] = useState(() => localStorage.getItem('ridebook_driver_token') || '');
   const [driverId, setDriverId] = useState(() => localStorage.getItem('ridebook_driver_id') || DRIVER_ID);
-  const [authReady, setAuthReady] = useState(() => Boolean(localStorage.getItem('ridebook_driver_id')));
+  const [authReady, setAuthReady] = useState(false);
 
   const socketRef = useRef(null);
   const driverPosRef = useRef(driverPos);
   const driverHeadingRef = useRef(driverHeading);
   const onlineRef = useRef(online);
+  const activeTripRef = useRef(activeTrip);
   const toastTimersRef = useRef(new Map());
   const declinedOfferIdsRef = useRef(new Set());
 
   driverPosRef.current = driverPos;
   driverHeadingRef.current = driverHeading;
   onlineRef.current = online;
+  activeTripRef.current = activeTrip;
 
   const dismissToast = useCallback((id) => {
     const timers = toastTimersRef.current.get(id);
@@ -209,17 +211,36 @@ export default function App() {
     [dismissToast]
   );
 
-  // Authenticate driver account for API Gateway calls
+  // Authenticate driver account for API Gateway calls (and validate cached token against DB)
   useEffect(() => {
-    if (token && driverId !== DRIVER_ID) {
-      setAuthReady(true);
-      return;
-    }
     let cancelled = false;
     async function authenticateDriver() {
-      const password = 'Password123!';
-      const savedEmail = localStorage.getItem('ridebook_driver_email') || 'driver-sim@ridebook.local';
       try {
+        if (token && driverId !== DRIVER_ID) {
+          const meRes = await fetch(`${API_BASE}/auth/me`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (meRes.ok) {
+            const meData = await meRes.json().catch(() => ({}));
+            if (meData?.user?.id && !cancelled) {
+              if (meData.user.id !== driverId) {
+                localStorage.setItem('ridebook_driver_id', meData.user.id);
+                setDriverId(meData.user.id);
+              }
+              setAuthReady(true);
+              return;
+            }
+          } else if (meRes.status === 401) {
+            localStorage.removeItem('ridebook_driver_token');
+            localStorage.removeItem('ridebook_driver_id');
+          } else {
+            if (!cancelled) setAuthReady(true);
+            return;
+          }
+        }
+
+        const password = 'Password123!';
+        const savedEmail = localStorage.getItem('ridebook_driver_email') || 'driver-sim@ridebook.local';
         let res = await fetch(`${API_BASE}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -343,14 +364,14 @@ export default function App() {
           lng: driverPosRef.current.lng,
           heading: driverHeadingRef.current,
           vehicleType: 'SEDAN',
-          activeOrderId: activeTrip?.id || null,
+          activeOrderId: activeTripRef.current?.id || null,
           isSimulator: true,
           timestamp: Date.now(),
         });
       }
     });
     socket.on('driver:offer', (incoming) => {
-      if (!incoming || activeTrip) return;
+      if (!incoming || activeTripRef.current) return;
       if (declinedOfferIdsRef.current.has(incoming.orderId)) return;
       const expiresAt = incoming.expiresAt && incoming.expiresAt > Date.now()
         ? incoming.expiresAt
@@ -384,7 +405,7 @@ export default function App() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [authReady, driverId, activeTrip, addToast]);
+  }, [authReady, driverId, addToast]);
 
   // Stream driver GPS location to ws-gateway every 500ms when online (or notify offline immediately)
   useEffect(() => {
@@ -675,7 +696,7 @@ export default function App() {
     const accepted = offer;
     if (accepted.id !== 'sample-order-1') {
       try {
-        await fetch(`${API_BASE}/orders/${accepted.id}/assign-driver`, {
+        let res = await fetch(`${API_BASE}/dispatch/offers/${accepted.id}/accept`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -683,8 +704,29 @@ export default function App() {
           },
           body: JSON.stringify({ driverId }),
         });
+        if (res.status === 404) {
+          res = await fetch(`${API_BASE}/orders/${accepted.id}/assign-driver`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ driverId }),
+          });
+        }
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          if (res.status === 401) {
+            localStorage.removeItem('ridebook_driver_token');
+            localStorage.removeItem('ridebook_driver_id');
+            setToken('');
+          }
+          addToast('Could not accept ride', errBody.message || `Server error (${res.status})`, 'error');
+          return;
+        }
       } catch {
-        // Ignore if offline
+        addToast('Connection error', 'Backend API is unreachable.', 'error');
+        return;
       }
     }
     setActiveTrip(accepted);
@@ -695,10 +737,9 @@ export default function App() {
 
   async function updateOrderStage(nextStage, targetStatus) {
     if (!activeTrip) return;
-    setTripStage(nextStage);
     if (activeTrip.id !== 'sample-order-1') {
       try {
-        await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
+        const res = await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -706,10 +747,17 @@ export default function App() {
           },
           body: JSON.stringify({ targetStatus }),
         });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          addToast('Status update failed', errBody.message || `Error (${res.status})`, 'error');
+          return;
+        }
       } catch {
-        // Ignore if offline
+        addToast('Connection error', 'Could not reach order service.', 'error');
+        return;
       }
     }
+    setTripStage(nextStage);
     if (nextStage === 'ARRIVED') {
       addToast('Arrived at pickup', 'Waiting for rider to board.', 'info');
     } else if (nextStage === 'IN_PROGRESS') {
@@ -722,7 +770,7 @@ export default function App() {
     const finishedTrip = activeTrip;
     if (finishedTrip.id !== 'sample-order-1') {
       try {
-        await fetch(`${API_BASE}/orders/${finishedTrip.id}/transition`, {
+        const res = await fetch(`${API_BASE}/orders/${finishedTrip.id}/transition`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -730,8 +778,14 @@ export default function App() {
           },
           body: JSON.stringify({ targetStatus: 'DELIVERED' }),
         });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          addToast('Could not complete trip', errBody.message || `Error (${res.status})`, 'error');
+          return;
+        }
       } catch {
-        // Ignore if offline
+        addToast('Connection error', 'Could not reach order service.', 'error');
+        return;
       }
     }
     setEarnings((e) => Number((e + Number(finishedTrip.fare || 0)).toFixed(2)));

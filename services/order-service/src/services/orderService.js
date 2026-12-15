@@ -177,6 +177,28 @@ export class OrderService {
     const current = await this.getOrder(orderId);
     assertOrderTransition(current.status, ORDER_STATES.ACCEPTED);
 
+    // Ensure driver row exists (or auto-provision if valid user) to avoid FK 500 errors
+    const { rows: driverRows } = await this.orderRepo.pgPool.query(
+      'SELECT id FROM drivers WHERE id = $1',
+      [driverId]
+    );
+    if (driverRows.length === 0) {
+      const { rows: userRows } = await this.orderRepo.pgPool.query(
+        'SELECT id, role FROM users WHERE id = $1',
+        [driverId]
+      );
+      if (userRows.length === 0) {
+        throw new NotFoundError(`Driver ${driverId} not found in database; please re-authenticate`);
+      }
+      const plate = `OD-${Math.floor(1000 + Math.random() * 9000)}`;
+      await this.orderRepo.pgPool.query(
+        `INSERT INTO drivers (id, vehicle_type, vehicle_plate, is_online)
+         VALUES ($1, 'SEDAN', $2, TRUE)
+         ON CONFLICT (id) DO NOTHING`,
+        [driverId, plate]
+      );
+    }
+
     return this.orderRepo.transitionOrderWithOutbox({
       orderId,
       fromStatus: current.status,

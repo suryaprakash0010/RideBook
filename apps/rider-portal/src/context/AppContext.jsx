@@ -341,14 +341,37 @@ export function AppProvider({ children }) {
     setDriverLocation(null);
   }
 
-  // Load real order history & restore any in-progress order on refresh
+  // Validate session & load real order history / restore in-progress order on refresh
   useEffect(() => {
     if (!token) return;
-    fetch(`${API_BASE}/orders`, {
+    let cancelled = false;
+    fetch(`${API_BASE}/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (res.status === 401 && !cancelled) {
+          localStorage.removeItem('ridebook_token');
+          localStorage.removeItem('ridebook_user');
+          setToken('');
+          setUser(null);
+          setActiveOrder(null);
+          setDriverLocation(null);
+          addToast('Session expired', 'Please sign in again.', 'info');
+          return false;
+        }
+        return true;
+      })
+      .then((valid) => {
+        if (!valid || cancelled) return null;
+        return fetch(`${API_BASE}/orders`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+      })
+      .then((res) => (res && res.ok ? res.json() : null))
       .then((data) => {
+        if (cancelled || !data?.orders) return;
         if (data?.orders) {
           setHistory(
             data.orders.map((o) => ({
@@ -394,6 +417,9 @@ export function AppProvider({ children }) {
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   useEffect(() => {
@@ -486,6 +512,7 @@ export function AppProvider({ children }) {
       try {
         const res = await fetch(`${API_BASE}/orders/${orderId}`, {
           headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
         });
         if (!res.ok) return;
         const data = await res.json();

@@ -98,11 +98,40 @@ export function createAuthRouter({ pgPool }) {
     }
   });
 
-  router.get('/me', (req, res) => {
-    if (!req.user) {
-      return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Not authenticated' });
+  router.get('/me', async (req, res, next) => {
+    try {
+      if (!req.user?.id) {
+        return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Not authenticated' });
+      }
+      const { rows } = await pgPool.query(
+        'SELECT id, email, full_name, role, phone FROM users WHERE id = $1',
+        [req.user.id]
+      );
+      const user = rows[0];
+      if (!user) {
+        return res.status(401).json({ error: 'UNAUTHORIZED', message: 'User account no longer exists' });
+      }
+      if (user.role === 'DRIVER') {
+        const plate = `OD-${Math.floor(1000 + Math.random() * 9000)}`;
+        await pgPool.query(
+          `INSERT INTO drivers (id, vehicle_type, vehicle_plate, is_online)
+           VALUES ($1, 'SEDAN', $2, TRUE)
+           ON CONFLICT (id) DO NOTHING`,
+          [user.id, plate]
+        );
+      }
+      return res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.full_name,
+          role: user.role,
+          phone: user.phone,
+        },
+      });
+    } catch (err) {
+      return next(err);
     }
-    return res.json({ user: req.user });
   });
 
   return router;

@@ -285,6 +285,27 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
 
   const selectedFare = getFareDetails(selectedVehicle);
 
+  const activePickupLat = activeOrder?.pickupLat ?? activeOrder?.pickup_lat;
+  const activePickupLng = activeOrder?.pickupLng ?? activeOrder?.pickup_lng;
+  const activePickupName = activeOrder?.pickupAddress || activeOrder?.pickup_address;
+  const activeDropoffLat = activeOrder?.dropoffLat ?? activeOrder?.dropoff_lat;
+  const activeDropoffLng = activeOrder?.dropoffLng ?? activeOrder?.dropoff_lng;
+  const activeDropoffName = activeOrder?.dropoffAddress || activeOrder?.dropoff_address;
+
+  const mapPickup = useMemo(() => {
+    if (activeOrder && typeof activePickupLat === 'number' && typeof activePickupLng === 'number') {
+      return { lat: activePickupLat, lng: activePickupLng, name: activePickupName || pickup.name };
+    }
+    return pickup;
+  }, [activeOrder, activePickupLat, activePickupLng, activePickupName, pickup]);
+
+  const mapDropoff = useMemo(() => {
+    if (activeOrder && typeof activeDropoffLat === 'number' && typeof activeDropoffLng === 'number') {
+      return { lat: activeDropoffLat, lng: activeDropoffLng, name: activeDropoffName || dropoff?.name };
+    }
+    return dropoff;
+  }, [activeOrder, activeDropoffLat, activeDropoffLng, activeDropoffName, dropoff]);
+
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 lg:py-8">
       {/* Mobile Service Tabs */}
@@ -1080,8 +1101,8 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
         {/* Right Column: Interactive Map */}
         <div className="lg:col-span-8">
           <RideMap
-            pickup={pickup}
-            dropoff={dropoff}
+            pickup={mapPickup}
+            dropoff={mapDropoff}
             pinMode={pinMode}
             onMapSelect={handleMapSelect}
             activeOrder={activeOrder}
