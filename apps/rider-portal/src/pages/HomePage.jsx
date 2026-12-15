@@ -19,7 +19,7 @@ import { PRESET_LOCATIONS, VEHICLE_OPTIONS } from '../data/locations';
 import { useApp } from '../context/AppContext';
 
 export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
-  const { activeOrder, createOrder, cancelActiveOrder, addToast } = useApp();
+  const { activeOrder, driverLocation, createOrder, cancelActiveOrder, addToast } = useApp();
 
   const [pickup, setPickup] = useState(PRESET_LOCATIONS[0]);
   const [dropoff, setDropoff] = useState(PRESET_LOCATIONS[1]);
@@ -605,6 +605,7 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
             pinMode={pinMode}
             onMapSelect={handleMapSelect}
             activeOrder={activeOrder}
+            driverLocation={driverLocation}
           />
         </div>
       </div>

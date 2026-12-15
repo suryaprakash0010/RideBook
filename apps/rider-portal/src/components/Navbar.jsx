@@ -174,7 +174,7 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
                   {user.name?.charAt(0)?.toUpperCase() || 'U'}
                 </span>
                 <span className="hidden sm:inline text-sm font-semibold text-neutral-900 max-w-[120px] truncate">
-                  {user.name.split(' ')[0]}
+                  {(user.name || user.fullName || user.email || 'User').split(' ')[0]}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-neutral-600" />
               </button>
@@ -183,7 +183,7 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
                 <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white shadow-2xl border border-neutral-200 p-4 z-50">
                   <div className="flex items-center justify-between gap-3 pb-4">
                     <div className="min-w-0">
-                      <p className="text-lg font-bold text-neutral-900 truncate">{user.name}</p>
+                      <p className="text-lg font-bold text-neutral-900 truncate">{user.name || user.fullName || 'User'}</p>
                       <p className="text-xs text-neutral-500 truncate">{user.email}</p>
                     </div>
                     <div className="w-12 h-12 rounded-full bg-neutral-600 text-white flex items-center justify-center shrink-0">

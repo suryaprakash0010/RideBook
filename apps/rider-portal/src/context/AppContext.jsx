@@ -6,45 +6,9 @@ const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:4011';
 
 const AppContext = createContext(null);
 
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 'n1',
-    title: '100% off your next ride',
-    message: 'Use promo code RIDE100 for up to ₹30 off your next trip.',
-    time: 'Just now',
-    unread: true,
-  },
-  {
-    id: 'n2',
-    title: 'Welcome to RideBook',
-    message: 'Book rides, send couriers, and track deliveries in real time.',
-    time: '2h ago',
-    unread: false,
-  },
-];
+const INITIAL_NOTIFICATIONS = [];
 
-const INITIAL_HISTORY = [
-  {
-    id: 'ORD-84920',
-    type: 'RIDE',
-    pickup: 'NIFT Patna, Mithapur',
-    dropoff: 'Patna Junction, Fraser Road',
-    fare: 124,
-    status: 'COMPLETED',
-    vehicle: 'RideBook Go',
-    date: 'Today, 2:15 PM',
-  },
-  {
-    id: 'ORD-84711',
-    type: 'COURIER',
-    pickup: 'Gandhi Maidan, Patna',
-    dropoff: 'Patliputra Station, Rukanpura',
-    fare: 89,
-    status: 'DELIVERED',
-    vehicle: 'Courier Express',
-    date: 'Yesterday, 6:40 PM',
-  },
-];
+const INITIAL_HISTORY = [];
 
 export function AppProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('ridebook_token') || '');
@@ -61,6 +25,7 @@ export function AppProvider({ children }) {
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
   const [history, setHistory] = useState(INITIAL_HISTORY);
   const [activeOrder, setActiveOrder] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
   const [wsStatus, setWsStatus] = useState('disconnected');
   const [cookieConsent, setCookieConsent] = useState(
     () => localStorage.getItem('ridebook_cookie_consent') || ''
@@ -110,33 +75,28 @@ export function AppProvider({ children }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const nextUser = data.user || { name: 'Surya Prakash Kahar', email, phone: '+91 98765 43210' };
-        const nextToken = data.token || 'demo-jwt-token';
-        localStorage.setItem('ridebook_token', nextToken);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.token) {
+        const rawUser = data.user || {};
+        const nextUser = {
+          ...rawUser,
+          name: rawUser.name || rawUser.fullName || email.split('@')[0],
+          email: rawUser.email || email,
+        };
+        localStorage.setItem('ridebook_token', data.token);
         localStorage.setItem('ridebook_user', JSON.stringify(nextUser));
-        setToken(nextToken);
+        setToken(data.token);
         setUser(nextUser);
         addToast('Welcome back', `Signed in as ${nextUser.name}`, 'success');
         return { ok: true };
       }
+      const msg = data.message || 'Invalid email or password';
+      addToast('Sign in failed', msg, 'error');
+      return { ok: false, error: msg };
     } catch {
-      // Backend offline — fall back to clean demo auth
+      addToast('Connection error', 'Backend API is unreachable. Please ensure services are running.', 'error');
+      return { ok: false, error: 'Backend API unreachable' };
     }
-
-    const demoUser = {
-      name: email === 'rider@ridebook.io' ? 'Surya Prakash Kahar' : email.split('@')[0],
-      email,
-      phone: '+91 98765 43210',
-    };
-    const demoToken = 'demo-ridebook-token';
-    localStorage.setItem('ridebook_token', demoToken);
-    localStorage.setItem('ridebook_user', JSON.stringify(demoUser));
-    setToken(demoToken);
-    setUser(demoUser);
-    addToast('Signed in', `Welcome back, ${demoUser.name}`, 'success');
-    return { ok: true };
   }
 
   async function signup({ name, email, phone, password }) {
@@ -146,29 +106,29 @@ export function AppProvider({ children }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, email, phone, password, role: 'RIDER' }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const nextUser = data.user || { name, email, phone };
-        const nextToken = data.token || 'demo-jwt-token';
-        localStorage.setItem('ridebook_token', nextToken);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.token) {
+        const rawUser = data.user || {};
+        const nextUser = {
+          ...rawUser,
+          name: rawUser.name || rawUser.fullName || name,
+          email: rawUser.email || email,
+          phone: rawUser.phone || phone,
+        };
+        localStorage.setItem('ridebook_token', data.token);
         localStorage.setItem('ridebook_user', JSON.stringify(nextUser));
-        setToken(nextToken);
+        setToken(data.token);
         setUser(nextUser);
         addToast('Account created', `Welcome to RideBook, ${name}!`, 'success');
         return { ok: true };
       }
+      const msg = data.message || 'Could not create account';
+      addToast('Sign up failed', msg, 'error');
+      return { ok: false, error: msg };
     } catch {
-      // Fallback demo signup
+      addToast('Connection error', 'Backend API is unreachable. Please ensure services are running.', 'error');
+      return { ok: false, error: 'Backend API unreachable' };
     }
-
-    const demoUser = { name, email, phone };
-    const demoToken = 'demo-ridebook-token';
-    localStorage.setItem('ridebook_token', demoToken);
-    localStorage.setItem('ridebook_user', JSON.stringify(demoUser));
-    setToken(demoToken);
-    setUser(demoUser);
-    addToast('Account created', `Welcome to RideBook, ${name}!`, 'success');
-    return { ok: true };
   }
 
   function logout() {
@@ -181,28 +141,47 @@ export function AppProvider({ children }) {
   }
 
   async function createOrder(payload) {
-    const orderId = `ORD-${Math.floor(10000 + Math.random() * 90000)}`;
+    if (!token) {
+      addToast('Sign in required', 'Please sign in to book a ride.', 'error');
+      return null;
+    }
     try {
+      const requestBody = {
+        orderType: payload.orderType || 'RIDE',
+        pickup: {
+          lat: Number(payload.pickupLat),
+          lng: Number(payload.pickupLng),
+          address: payload.pickupAddress || 'Pickup',
+        },
+        dropoff: {
+          lat: Number(payload.dropoffLat),
+          lng: Number(payload.dropoffLng),
+          address: payload.dropoffAddress || 'Dropoff',
+        },
+        requirePrepayment: false,
+        autoDispatch: true,
+      };
       const res = await fetch(`${API_BASE}/orders`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(requestBody),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const order = data.order || { id: orderId, ...payload, status: 'DISPATCHING' };
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.order) {
+        const order = data.order;
         setActiveOrder(order);
+        setDriverLocation(null);
         setHistory((prev) => [
           {
             id: order.id,
-            type: payload.orderType || 'RIDE',
-            pickup: payload.pickupAddress,
-            dropoff: payload.dropoffAddress,
-            fare: payload.fare || 120,
-            status: 'DISPATCHING',
+            type: order.orderType || payload.orderType || 'RIDE',
+            pickup: order.pickupAddress || payload.pickupAddress,
+            dropoff: order.dropoffAddress || payload.dropoffAddress,
+            fare: order.fareAmount || payload.fare || 120,
+            status: order.status || 'DISPATCHING',
             vehicle: payload.vehicleName || 'RideBook Go',
             date: 'Just now',
           },
@@ -212,61 +191,129 @@ export function AppProvider({ children }) {
         addToast('Ride requested', 'Connecting you with a nearby driver...', 'success');
         return order;
       }
+      addToast('Booking failed', data.message || 'Could not create order.', 'error');
+      return null;
     } catch {
-      // Graceful demo booking
+      addToast('Connection error', 'Could not reach booking service.', 'error');
+      return null;
     }
-
-    const demoOrder = {
-      id: orderId,
-      ...payload,
-      status: 'DRIVER_ASSIGNED',
-      driver: {
-        name: 'Vikram Singh',
-        rating: '4.9',
-        vehicle: payload.vehicleName || 'RideBook Go',
-        plate: 'BR 01 AB 4821',
-        eta: '3 min',
-      },
-    };
-    setActiveOrder(demoOrder);
-    setHistory((prev) => [
-      {
-        id: orderId,
-        type: payload.orderType || 'RIDE',
-        pickup: payload.pickupAddress,
-        dropoff: payload.dropoffAddress,
-        fare: payload.fare || 120,
-        status: 'ACTIVE',
-        vehicle: payload.vehicleName || 'RideBook Go',
-        date: 'Just now',
-      },
-      ...prev,
-    ]);
-    pushNotification('Driver assigned', `${demoOrder.driver.name} is on the way (${demoOrder.driver.plate})`);
-    addToast('Driver on the way', `${demoOrder.driver.name} will arrive in ${demoOrder.driver.eta}.`, 'success');
-    return demoOrder;
   }
 
-  function cancelActiveOrder() {
+  async function cancelActiveOrder() {
     if (!activeOrder) return;
+    try {
+      await fetch(`${API_BASE}/orders/${activeOrder.id}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ reason: 'Cancelled by rider' }),
+      });
+    } catch {
+      // Ignore network error on cancel
+    }
     setHistory((prev) =>
       prev.map((item) => (item.id === activeOrder.id ? { ...item, status: 'CANCELLED' } : item))
     );
     setActiveOrder(null);
+    setDriverLocation(null);
     addToast('Ride cancelled', 'Your ride has been cancelled.', 'info');
   }
 
+  // Load real order history from backend when authenticated
   useEffect(() => {
-    if (!token || token.startsWith('demo-')) return;
-    const socket = io(WS_URL, { auth: { token }, transports: ['websocket'] });
+    if (!token) return;
+    fetch(`${API_BASE}/orders`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.orders) {
+          setHistory(
+            data.orders.map((o) => ({
+              id: o.id,
+              type: o.orderType || 'RIDE',
+              pickup: o.pickupAddress || 'Pickup',
+              dropoff: o.dropoffAddress || 'Dropoff',
+              fare: o.fareAmount || 0,
+              status: o.status,
+              vehicle: o.vehicleType || 'RideBook Go',
+              date: o.createdAt ? new Date(o.createdAt).toLocaleString() : 'Recent',
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    const socket = io(WS_URL, { auth: { token }, transports: ['websocket', 'polling'] });
     socketRef.current = socket;
-    socket.on('connect', () => setWsStatus('connected'));
+    socket.on('connect', () => {
+      setWsStatus('connected');
+      if (activeOrder?.id) {
+        socket.emit('order:subscribe', { orderId: activeOrder.id });
+      }
+    });
     socket.on('disconnect', () => setWsStatus('disconnected'));
+
+    socket.on('driver:location:update', (loc) => {
+      if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
+        setDriverLocation(loc);
+      }
+    });
+
+    const handleOrderUpdate = (update) => {
+      if (!update) return;
+      const orderId = update.orderId || update.id;
+      const newStatus = update.status || update.targetStatus;
+      setActiveOrder((prev) => {
+        if (!prev || (orderId && prev.id !== orderId)) return prev;
+        return {
+          ...prev,
+          status: newStatus || prev.status,
+          driverId: update.driverId || prev.driverId,
+          driver: update.driver || prev.driver,
+        };
+      });
+      if (orderId && newStatus) {
+        setHistory((prev) =>
+          prev.map((item) => (item.id === orderId ? { ...item, status: newStatus } : item))
+        );
+        const stageMessages = {
+          DISPATCHING: ['Finding driver', 'Searching for a nearby driver...'],
+          DRIVER_ASSIGNED: ['Driver assigned', 'Your driver is on the way to your pickup!'],
+          DRIVER_ARRIVED: ['Driver arrived', 'Your driver has arrived at the pickup point.'],
+          IN_PROGRESS: ['Trip started', 'You are on your way to the destination.'],
+          COMPLETED: ['Ride completed', 'You have arrived! Thanks for riding with RideBook.'],
+          CANCELLED: ['Ride cancelled', 'This ride has been cancelled.'],
+        };
+        const [title, msg] = stageMessages[newStatus] || ['Ride update', `Status: ${newStatus}`];
+        pushNotification(title, msg);
+        addToast(title, msg, newStatus === 'COMPLETED' ? 'success' : 'info');
+        if (newStatus === 'COMPLETED' || newStatus === 'CANCELLED') {
+          setDriverLocation(null);
+        }
+      }
+    };
+
+    socket.on('order:status', handleOrderUpdate);
+    socket.on('order:updated', handleOrderUpdate);
+    socket.on('driver:assigned', handleOrderUpdate);
+
     return () => {
       socket.disconnect();
       socketRef.current = null;
     };
   }, [token]);
+
+  useEffect(() => {
+    if (socketRef.current?.connected && activeOrder?.id) {
+      socketRef.current.emit('order:subscribe', { orderId: activeOrder.id });
+    }
+  }, [activeOrder?.id]);
 
   return (
     <AppContext.Provider
@@ -278,6 +325,7 @@ export function AppProvider({ children }) {
         notifications,
         history,
         activeOrder,
+        driverLocation,
         cookieConsent,
         addToast,
         dismissToast,
