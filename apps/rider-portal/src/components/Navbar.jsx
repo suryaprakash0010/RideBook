@@ -79,15 +79,17 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
                   key={item.id}
                   type="button"
                   onClick={() => handleTabClick(item.id)}
-                  className={`relative h-full px-3.5 flex items-center gap-2 text-sm font-medium transition-colors ${
+                  className={`rb-btn-smooth relative h-full px-3.5 flex items-center gap-2 text-sm font-medium ${
                     isActive ? 'text-black' : 'text-neutral-500 hover:text-black'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
                   <span>{item.label}</span>
-                  {isActive && (
-                    <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-black rounded-t-full" />
-                  )}
+                  <span
+                    className={`absolute bottom-0 left-2 right-2 h-[3px] bg-black rounded-t-full transition-all duration-200 ${
+                      isActive ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'
+                    }`}
+                  />
                 </button>
               );
             })}
@@ -116,31 +118,37 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
                 setNotifOpen((o) => !o);
                 if (!notifOpen && unreadCount > 0) markAllNotificationsRead();
               }}
-              className="relative p-2.5 rounded-full bg-neutral-100 hover:bg-neutral-200 text-neutral-900 transition-colors"
+              className="rb-btn-smooth relative p-2.5 rounded-full bg-neutral-100 hover:bg-neutral-200 text-neutral-900"
               aria-label="Notifications"
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-700 ring-2 ring-white" />
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-700 ring-2 ring-white animate-pulse" />
               )}
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white shadow-2xl border border-neutral-200 overflow-hidden z-50">
+              <div className="rb-panel-in absolute right-0 mt-2 w-80 rounded-2xl bg-white shadow-2xl border border-neutral-200 overflow-hidden z-50">
                 <div className="px-4 py-3 border-b border-neutral-100 flex items-center justify-between">
                   <span className="text-sm font-bold text-neutral-900">Notifications</span>
                   <span className="text-xs text-neutral-500">{notifications.length} total</span>
                 </div>
                 <div className="max-h-72 overflow-y-auto divide-y divide-neutral-100">
-                  {notifications.map((n) => (
-                    <div key={n.id} className="px-4 py-3 hover:bg-neutral-50 transition-colors">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-neutral-900">{n.title}</p>
-                        <span className="text-[11px] text-neutral-400 shrink-0">{n.time}</span>
+                  {notifications.length === 0 ? (
+                    <p className="px-4 py-6 text-xs text-neutral-500 text-center">
+                      No notifications yet. Ride updates will appear smoothly here.
+                    </p>
+                  ) : (
+                    notifications.map((n) => (
+                      <div key={n.id} className="px-4 py-3 hover:bg-neutral-50 transition-colors">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-neutral-900">{n.title}</p>
+                          <span className="text-[11px] text-neutral-400 shrink-0">{n.time}</span>
+                        </div>
+                        <p className="text-xs text-neutral-600 mt-1 leading-relaxed">{n.message}</p>
                       </div>
-                      <p className="text-xs text-neutral-600 mt-1 leading-relaxed">{n.message}</p>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -168,7 +176,7 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
               <button
                 type="button"
                 onClick={() => setProfileOpen((o) => !o)}
-                className="flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full bg-neutral-100 hover:bg-neutral-200 transition-colors"
+                className="rb-btn-smooth flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full bg-neutral-100 hover:bg-neutral-200"
               >
                 <span className="w-7 h-7 rounded-full bg-neutral-700 text-white flex items-center justify-center text-xs font-bold">
                   {user.name?.charAt(0)?.toUpperCase() || 'U'}
@@ -176,11 +184,15 @@ export default function Navbar({ activeServiceTab, onServiceTabChange }) {
                 <span className="hidden sm:inline text-sm font-semibold text-neutral-900 max-w-[120px] truncate">
                   {(user.name || user.fullName || user.email || 'User').split(' ')[0]}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-neutral-600" />
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-neutral-600 transition-transform duration-200 ${
+                    profileOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white shadow-2xl border border-neutral-200 p-4 z-50">
+                <div className="rb-panel-in absolute right-0 mt-2 w-80 rounded-2xl bg-white shadow-2xl border border-neutral-200 p-4 z-50">
                   <div className="flex items-center justify-between gap-3 pb-4">
                     <div className="min-w-0">
                       <p className="text-lg font-bold text-neutral-900 truncate">{user.name || user.fullName || 'User'}</p>

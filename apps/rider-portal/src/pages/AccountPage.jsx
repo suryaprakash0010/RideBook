@@ -1,6 +1,7 @@
 import React from 'react';
-import { User, MapPin, Shield } from 'lucide-react';
+import { MapPin, Shield } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import SmoothButton from '../components/SmoothButton';
 import { Link } from 'react-router-dom';
 
 export default function AccountPage() {
@@ -8,14 +9,14 @@ export default function AccountPage() {
 
   if (!user) {
     return (
-      <main className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+      <main className="rb-panel-in max-w-xl mx-auto px-4 py-16 text-center space-y-4">
         <h1 className="text-2xl font-bold text-neutral-900">Sign in to manage your account</h1>
         <p className="text-sm text-neutral-500">
           View your profile, saved places, and tax preferences.
         </p>
         <Link
           to="/login"
-          className="inline-flex px-6 py-3 rounded-xl bg-black text-white text-sm font-semibold hover:bg-neutral-800"
+          className="rb-btn-smooth inline-flex px-6 py-3 rounded-xl bg-black text-white text-sm font-semibold hover:bg-neutral-800"
         >
           Go to Login
         </Link>
@@ -24,7 +25,7 @@ export default function AccountPage() {
   }
 
   return (
-    <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <main className="rb-panel-in max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       <h1 className="text-2xl font-bold text-neutral-900 tracking-tight">Manage account</h1>
 
       <div className="rounded-2xl bg-white border border-neutral-200 p-6 flex items-center justify-between gap-4">
@@ -38,13 +39,13 @@ export default function AccountPage() {
             <p className="text-xs text-neutral-400 mt-0.5">{user.phone || '+91 98765 43210'}</p>
           </div>
         </div>
-        <button
+        <SmoothButton
           type="button"
           onClick={logout}
-          className="px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-sm font-semibold text-red-600 transition-colors"
+          className="px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-sm font-semibold text-red-600 shrink-0"
         >
           Sign out
-        </button>
+        </SmoothButton>
       </div>
 
       <div className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-3">
@@ -54,11 +55,11 @@ export default function AccountPage() {
         <div className="divide-y divide-neutral-100 text-sm">
           <div className="py-2.5 flex justify-between">
             <span className="font-medium text-neutral-900">Home</span>
-            <span className="text-neutral-500">NIFT Patna, Mithapur</span>
+            <span className="text-neutral-500">MI Road, Pink City, Jaipur</span>
           </div>
           <div className="py-2.5 flex justify-between">
             <span className="font-medium text-neutral-900">Work</span>
-            <span className="text-neutral-500">Fraser Road, Patna Junction</span>
+            <span className="text-neutral-500">Station Road, Ajmer Junction</span>
           </div>
         </div>
       </div>

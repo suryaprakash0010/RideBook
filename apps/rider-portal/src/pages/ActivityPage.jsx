@@ -24,7 +24,7 @@ export default function ActivityPage() {
               key={f}
               type="button"
               onClick={() => setFilter(f)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              className={`rb-btn-smooth px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
                 filter === f ? 'bg-white text-black shadow-sm' : 'text-neutral-600 hover:text-black'
               }`}
             >

@@ -283,8 +283,8 @@ export default function RideMap({
       <div ref={mapElRef} className="w-full h-full min-h-[420px] lg:min-h-[560px]" />
 
       {pinMode && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-white text-neutral-900 border border-neutral-200 text-xs font-semibold px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
-          <LocateFixed className="w-3.5 h-3.5 text-amber-600" />
+        <div className="rb-panel-in absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-white text-neutral-900 border border-neutral-200 text-xs font-semibold px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
+          <LocateFixed className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
           <span>Click anywhere on the map to set {pinMode} location</span>
         </div>
       )}
@@ -294,7 +294,7 @@ export default function RideMap({
         <button
           type="button"
           onClick={() => mapRef.current?.zoomIn()}
-          className="p-2.5 hover:bg-neutral-100 text-neutral-900 border-b border-neutral-200 transition-colors"
+          className="rb-btn-smooth p-2.5 hover:bg-neutral-100 text-neutral-900 border-b border-neutral-200"
           aria-label="Zoom in"
         >
           <Plus className="w-4 h-4" />
@@ -302,7 +302,7 @@ export default function RideMap({
         <button
           type="button"
           onClick={() => mapRef.current?.zoomOut()}
-          className="p-2.5 hover:bg-neutral-100 text-neutral-900 transition-colors"
+          className="rb-btn-smooth p-2.5 hover:bg-neutral-100 text-neutral-900"
           aria-label="Zoom out"
         >
           <Minus className="w-4 h-4" />
