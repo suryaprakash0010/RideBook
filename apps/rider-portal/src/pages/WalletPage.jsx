@@ -1,20 +1,21 @@
 import React, { useState } from 'react';
-import { Wallet, CreditCard, Tag, Plus } from 'lucide-react';
+import { CreditCard, Tag, Plus, CheckCircle2, X } from 'lucide-react';
+import SmoothButton from '../components/SmoothButton';
 import { useApp } from '../context/AppContext';
 
 export default function WalletPage() {
-  const { addToast } = useApp();
+  const { addToast, activePromo, applyPromo, removePromo } = useApp();
   const [promo, setPromo] = useState('');
 
   function handleApplyPromo(e) {
     e.preventDefault();
-    if (!promo.trim()) return;
-    addToast('Promo applied', `Code ${promo.toUpperCase()} added to your wallet.`, 'success');
-    setPromo('');
+    if (applyPromo(promo)) {
+      setPromo('');
+    }
   }
 
   return (
-    <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <main className="rb-panel-in max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       <h1 className="text-2xl font-bold text-neutral-900 tracking-tight">Wallet</h1>
 
       <div className="rounded-2xl bg-neutral-900 text-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -24,14 +25,14 @@ export default function WalletPage() {
           </p>
           <p className="text-3xl font-bold mt-1">₹450.00</p>
         </div>
-        <button
+        <SmoothButton
           type="button"
           onClick={() => addToast('Add funds', 'Top-up modal coming soon.', 'info')}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 transition-colors self-start sm:self-auto"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           <span>Add funds</span>
-        </button>
+        </SmoothButton>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -63,21 +64,42 @@ export default function WalletPage() {
           <h2 className="text-base font-bold text-neutral-900 flex items-center gap-2">
             <Tag className="w-4 h-4" /> Promotions
           </h2>
-          <p className="text-xs text-neutral-500">Enter a promo code to get discounts on rides.</p>
-          <div className="flex gap-2">
+          <p className="text-xs text-neutral-500">
+            Enter a promo code (e.g. RIDEBOOK100, JAIPUR20, WELCOME50) to discount your rides.
+          </p>
+          {activePromo && (
+            <div className="rb-panel-in p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-emerald-900">{activePromo.code}</p>
+                  <p className="text-[11px] text-emerald-700 truncate">{activePromo.label}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={removePromo}
+                className="rb-btn-smooth p-1 rounded-lg text-emerald-800 hover:bg-emerald-100"
+                aria-label="Remove active promo"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          <div className="flex gap-2 items-end">
             <input
               type="text"
               value={promo}
               onChange={(e) => setPromo(e.target.value)}
-              placeholder="e.g. RIDE100"
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-neutral-100 text-sm font-medium focus:outline-none focus:ring-1 focus:ring-black"
+              placeholder="e.g. JAIPUR20"
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-neutral-100 text-sm font-medium focus:outline-none focus:ring-1 focus:ring-black transition-all"
             />
-            <button
+            <SmoothButton
               type="submit"
-              className="px-4 py-2.5 rounded-xl bg-black text-white text-sm font-semibold hover:bg-neutral-800 transition-colors"
+              className="px-4 py-2.5 rounded-xl bg-black text-white text-sm font-semibold hover:bg-neutral-800 shrink-0"
             >
               Apply
-            </button>
+            </SmoothButton>
           </div>
         </form>
       </div>

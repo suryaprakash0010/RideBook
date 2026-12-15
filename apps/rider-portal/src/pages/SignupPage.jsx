@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Car, ArrowRight } from 'lucide-react';
+import SmoothButton from '../components/SmoothButton';
 import { useApp } from '../context/AppContext';
 
 export default function SignupPage() {
@@ -94,14 +95,14 @@ export default function SignupPage() {
             />
           </div>
 
-          <button
+          <SmoothButton
             type="submit"
-            disabled={loading}
-            className="w-full py-3.5 rounded-xl bg-black hover:bg-neutral-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            loading={loading}
+            className="w-full py-3.5 rounded-xl bg-black hover:bg-neutral-800 text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
           >
-            <span>{loading ? 'Creating account...' : 'Create account'}</span>
+            <span>Create account</span>
             <ArrowRight className="w-4 h-4" />
-          </button>
+          </SmoothButton>
         </form>
 
         <p className="mt-6 text-center text-sm text-neutral-600">

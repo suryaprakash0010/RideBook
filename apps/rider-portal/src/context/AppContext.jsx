@@ -10,6 +10,37 @@ const INITIAL_NOTIFICATIONS = [];
 
 const INITIAL_HISTORY = [];
 
+export const PROMO_CATALOG = {
+  RIDEBOOK100: {
+    code: 'RIDEBOOK100',
+    label: '100% off your next ride · Up to ₹30 off',
+    discountType: 'PERCENT',
+    value: 100,
+    maxDiscount: 30,
+  },
+  RIDE100: {
+    code: 'RIDE100',
+    label: '₹100 off on rides above ₹250',
+    discountType: 'FLAT',
+    value: 100,
+    minFare: 250,
+  },
+  JAIPUR20: {
+    code: 'JAIPUR20',
+    label: '20% off Rajasthan rides · Up to ₹60',
+    discountType: 'PERCENT',
+    value: 20,
+    maxDiscount: 60,
+  },
+  WELCOME50: {
+    code: 'WELCOME50',
+    label: 'Flat ₹50 off your ride',
+    discountType: 'FLAT',
+    value: 50,
+    minFare: 100,
+  },
+};
+
 export function AppProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('ridebook_token') || '');
   const [user, setUser] = useState(() => {
@@ -30,21 +61,95 @@ export function AppProvider({ children }) {
   const [cookieConsent, setCookieConsent] = useState(
     () => localStorage.getItem('ridebook_cookie_consent') || ''
   );
+  const [activePromo, setActivePromo] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ridebook_active_promo');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const socketRef = useRef(null);
   const activeOrderIdRef = useRef(null);
   const lastNotifiedStatusRef = useRef({});
+  const toastTimersRef = useRef(new Map());
+
+  function dismissToast(id) {
+    const timers = toastTimersRef.current.get(id);
+    if (timers) {
+      if (timers.fadeTimer) clearTimeout(timers.fadeTimer);
+      if (timers.removeTimer) clearTimeout(timers.removeTimer);
+    }
+    setToasts((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, leaving: true } : t))
+    );
+    const removeTimer = setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 280);
+    toastTimersRef.current.set(id, { removeTimer });
+  }
 
   function addToast(title, message = '', type = 'info') {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, title, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    setToasts((prev) => [...prev.slice(-3), { id, title, message, type, leaving: false }]);
+    const fadeTimer = setTimeout(() => {
+      dismissToast(id);
+    }, 4000);
+    toastTimersRef.current.set(id, { fadeTimer });
   }
 
-  function dismissToast(id) {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  function applyPromo(rawCode) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) {
+      addToast('Enter promo code', 'Please type a valid promo code first.', 'info');
+      return false;
+    }
+    const found = PROMO_CATALOG[code] || {
+      code,
+      label: `Promo ${code} · ₹30 off`,
+      discountType: 'FLAT',
+      value: 30,
+      minFare: 50,
+    };
+    localStorage.setItem('ridebook_active_promo', JSON.stringify(found));
+    setActivePromo(found);
+    addToast('Promo applied', `${found.code}: ${found.label}`, 'success');
+    return true;
+  }
+
+  function removePromo() {
+    localStorage.removeItem('ridebook_active_promo');
+    setActivePromo(null);
+    addToast('Promo removed', 'Standard fare restored.', 'info');
+  }
+
+  function toggleDefaultPromo() {
+    if (activePromo?.code === 'RIDEBOOK100') {
+      removePromo();
+    } else {
+      applyPromo('RIDEBOOK100');
+    }
+  }
+
+  function computeDiscount(fare) {
+    const raw = Number(fare || 0);
+    if (!activePromo || raw <= 0) return { discount: 0, finalFare: raw };
+    if (activePromo.minFare && raw < activePromo.minFare) {
+      return { discount: 0, finalFare: raw };
+    }
+    let discount = 0;
+    if (activePromo.discountType === 'PERCENT') {
+      discount = Math.round((raw * activePromo.value) / 100);
+      if (activePromo.maxDiscount) {
+        discount = Math.min(discount, activePromo.maxDiscount);
+      }
+    } else {
+      discount = Number(activePromo.value || 0);
+    }
+    discount = Math.max(0, Math.min(discount, Math.max(0, raw - 10)));
+    return { discount, finalFare: Math.max(0, raw - discount) };
   }
 
   function pushNotification(title, message) {
@@ -236,11 +341,14 @@ export function AppProvider({ children }) {
   }
 
   function dismissActiveOrder() {
+    if (activeOrder?.id) {
+      sessionStorage.setItem('ridebook_dismissed_order', activeOrder.id);
+    }
     setActiveOrder(null);
     setDriverLocation(null);
   }
 
-  // Load real order history from backend when authenticated
+  // Load real order history & restore any in-progress order on refresh
   useEffect(() => {
     if (!token) return;
     fetch(`${API_BASE}/orders`, {
@@ -261,6 +369,35 @@ export function AppProvider({ children }) {
               date: (o.createdAt || o.created_at) ? new Date(o.createdAt || o.created_at).toLocaleString() : 'Recent',
             }))
           );
+
+          const dismissedId = sessionStorage.getItem('ridebook_dismissed_order');
+          const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+          const resumable = data.orders.find((o) => {
+            if (o.id === dismissedId) return false;
+            if (['ACCEPTED', 'PREPARING_OR_ENROUTE', 'PICKED_UP'].includes(o.status)) return true;
+            if (['PLACED', 'PAYMENT_PENDING'].includes(o.status)) {
+              const createdMs = new Date(o.createdAt || o.created_at || 0).getTime();
+              return createdMs >= fiveMinAgo;
+            }
+            return false;
+          });
+
+          if (resumable) {
+            setActiveOrder((prev) =>
+              prev || {
+                ...resumable,
+                orderType: resumable.orderType || resumable.order_type || 'RIDE',
+                pickupAddress: resumable.pickupAddress || resumable.pickup_address || 'Pickup',
+                dropoffAddress: resumable.dropoffAddress || resumable.dropoff_address || 'Dropoff',
+                pickupLat: resumable.pickupLat ?? resumable.pickup_lat,
+                pickupLng: resumable.pickupLng ?? resumable.pickup_lng,
+                dropoffLat: resumable.dropoffLat ?? resumable.dropoff_lat,
+                dropoffLng: resumable.dropoffLng ?? resumable.dropoff_lng,
+                fare: Number(resumable.fareAmount ?? resumable.fare_amount ?? 0),
+                vehicleName: resumable.vehicleType || 'RideBook Go',
+              }
+            );
+          }
         }
       })
       .catch(() => {});
@@ -409,10 +546,15 @@ export function AppProvider({ children }) {
         activeOrder,
         driverLocation,
         cookieConsent,
+        activePromo,
         addToast,
         dismissToast,
         markAllNotificationsRead,
         saveCookieConsent,
+        applyPromo,
+        removePromo,
+        toggleDefaultPromo,
+        computeDiscount,
         login,
         signup,
         logout,
