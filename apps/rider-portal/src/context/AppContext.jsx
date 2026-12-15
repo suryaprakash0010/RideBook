@@ -61,14 +61,7 @@ export function AppProvider({ children }) {
   const [cookieConsent, setCookieConsent] = useState(
     () => localStorage.getItem('ridebook_cookie_consent') || ''
   );
-  const [activePromo, setActivePromo] = useState(() => {
-    try {
-      const saved = localStorage.getItem('ridebook_active_promo');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [activePromo, setActivePromo] = useState(null);
 
   const socketRef = useRef(null);
   const activeOrderIdRef = useRef(null);

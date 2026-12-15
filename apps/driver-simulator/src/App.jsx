@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { io } from 'socket.io-client';
 import {
@@ -11,26 +11,81 @@ import {
   IndianRupee,
   Clock,
   Star,
+  Plus,
+  Minus,
+  LocateFixed,
+  Compass,
 } from 'lucide-react';
+import SmoothButton from './components/SmoothButton';
+import ToastContainer from './components/ToastContainer';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api';
 const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:4011';
 const DRIVER_ID = 'driver-1';
-const DEFAULT_DRIVER_POS = { lat: 26.9124, lng: 75.7873 };
+const OFFER_TTL_MS = 15000;
+
+const RAJASTHAN_HUBS = [
+  { id: 'jaipur', name: 'Jaipur', lat: 26.9124, lng: 75.7873 },
+  { id: 'ajmer', name: 'Ajmer', lat: 26.4499, lng: 74.6399 },
+  { id: 'bhilwara', name: 'Bhilwara', lat: 25.3407, lng: 74.6313 },
+  { id: 'chittorgarh', name: 'Chittorgarh', lat: 24.8887, lng: 74.6269 },
+  { id: 'udaipur', name: 'Udaipur', lat: 24.5854, lng: 73.7125 },
+  { id: 'jodhpur', name: 'Jodhpur', lat: 26.2389, lng: 73.0243 },
+];
+
+const DEFAULT_DRIVER_POS = { lat: RAJASTHAN_HUBS[0].lat, lng: RAJASTHAN_HUBS[0].lng };
+
 const SAMPLE_OFFER = {
   id: 'sample-order-1',
   type: 'RIDE',
   rider: 'Demo Rider',
   rating: '4.9',
-  pickup: 'Jaipur',
-  dropoff: 'Ajmer',
+  pickup: 'MI Road, Jaipur',
+  dropoff: 'Station Road, Ajmer',
   pickupLat: 26.9124,
   pickupLng: 75.7873,
   dropoffLat: 26.4499,
   dropoffLng: 74.6399,
-  fare: 5715,
-  distance: '125 km',
+  fare: 1280,
+  distance: '132 km',
 };
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatDuration(minutes) {
+  const mins = Math.max(1, Math.round(minutes));
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
+function formatInr(amount) {
+  return `₹${Number(amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
+
+function formatTripTime(iso) {
+  if (!iso) return 'Just now';
+  try {
+    return new Date(iso).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return 'Recent';
+  }
+}
 
 function computeHeading(fromLat, fromLng, toLat, toLng) {
   const dLat = toLat - fromLat;
@@ -40,11 +95,11 @@ function computeHeading(fromLat, fromLng, toLat, toLng) {
   return ((rad * 180) / Math.PI + 360) % 360;
 }
 
-function createCarIcon() {
+function createCarIcon(heading = 0) {
   return L.divIcon({
     className: 'driver-car-marker',
     html: `
-      <div style="width:38px;height:38px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.32));">
+      <div class="driver-car-rotator" style="transform: rotate(${heading}deg);width:38px;height:38px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.32));transition:transform 250ms linear;">
         <svg viewBox="0 0 40 40" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="6" y="9" width="3" height="7" rx="1.5" fill="#171717"/>
           <rect x="31" y="9" width="3" height="7" rx="1.5" fill="#171717"/>
@@ -66,27 +121,96 @@ function createCarIcon() {
   });
 }
 
+function createPinIcon(type, label) {
+  const isPickup = type === 'pickup';
+  const shape = isPickup
+    ? `<span style="width:13px;height:13px;border-radius:9999px;background:#000;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.35);"><span style="width:5px;height:5px;border-radius:9999px;background:#fff;"></span></span>`
+    : `<span style="width:13px;height:13px;border-radius:2px;background:#000;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.35);"><span style="width:5px;height:5px;background:#fff;"></span></span>`;
+  const prefix = isPickup ? 'Pickup' : 'Dropoff';
+  const shortLabel = label ? String(label).split(',')[0] : prefix;
+  return L.divIcon({
+    className: 'driver-pin-marker',
+    html: `
+      <div style="display:flex;align-items:center;gap:6px;transform:translate(-6px,-6px);">
+        ${shape}
+        <span style="background:#fff;color:#141414;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.14);border:1px solid #e5e5e5;">
+          ${prefix}: ${shortLabel}
+        </span>
+      </div>
+    `,
+    iconSize: [16, 16],
+    iconAnchor: [6, 6],
+  });
+}
+
+function mapStatusToStage(status) {
+  if (status === 'PICKED_UP') return 'IN_PROGRESS';
+  if (status === 'PREPARING_OR_ENROUTE') return 'ARRIVED';
+  if (status === 'ACCEPTED') return 'EN_ROUTE';
+  return 'IDLE';
+}
+
 export default function App() {
   const [online, setOnline] = useState(true);
+  const [selectedHubId, setSelectedHubId] = useState(
+    () => localStorage.getItem('ridebook_driver_hub') || 'jaipur'
+  );
   const [earnings, setEarnings] = useState(0);
   const [offer, setOffer] = useState(null);
+  const [offerNowMs, setOfferNowMs] = useState(() => Date.now());
   const [activeTrip, setActiveTrip] = useState(null);
   const [tripStage, setTripStage] = useState('IDLE'); // IDLE | EN_ROUTE | ARRIVED | IN_PROGRESS
-  const [driverPos, setDriverPos] = useState(DEFAULT_DRIVER_POS);
+  const [driverPos, setDriverPos] = useState(() => {
+    const savedHub = localStorage.getItem('ridebook_driver_hub') || 'jaipur';
+    const hub = RAJASTHAN_HUBS.find((h) => h.id === savedHub) || RAJASTHAN_HUBS[0];
+    return { lat: hub.lat, lng: hub.lng };
+  });
   const [driverHeading, setDriverHeading] = useState(0);
   const [completedTrips, setCompletedTrips] = useState([]);
+  const [toasts, setToasts] = useState([]);
+
   const [token, setToken] = useState(() => localStorage.getItem('ridebook_driver_token') || '');
   const [driverId, setDriverId] = useState(() => localStorage.getItem('ridebook_driver_id') || DRIVER_ID);
   const [authReady, setAuthReady] = useState(() => Boolean(localStorage.getItem('ridebook_driver_id')));
+
   const socketRef = useRef(null);
   const driverPosRef = useRef(driverPos);
   const driverHeadingRef = useRef(driverHeading);
   const onlineRef = useRef(online);
+  const toastTimersRef = useRef(new Map());
+  const declinedOfferIdsRef = useRef(new Set());
+
   driverPosRef.current = driverPos;
   driverHeadingRef.current = driverHeading;
   onlineRef.current = online;
 
-  // Obtain a JWT token for authenticated API Gateway requests (/api/orders)
+  const dismissToast = useCallback((id) => {
+    const timers = toastTimersRef.current.get(id);
+    if (timers) {
+      if (timers.fadeTimer) clearTimeout(timers.fadeTimer);
+      if (timers.removeTimer) clearTimeout(timers.removeTimer);
+    }
+    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+    const removeTimer = setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 280);
+    toastTimersRef.current.set(id, { removeTimer });
+  }, []);
+
+  const addToast = useCallback(
+    (title, message = '', type = 'info') => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, title, message, type, leaving: false }]);
+      const fadeTimer = setTimeout(() => {
+        dismissToast(id);
+      }, 4000);
+      toastTimersRef.current.set(id, { fadeTimer });
+    },
+    [dismissToast]
+  );
+
+  // Authenticate driver account for API Gateway calls
   useEffect(() => {
     if (token && driverId !== DRIVER_ID) {
       setAuthReady(true);
@@ -142,6 +266,70 @@ export default function App() {
     };
   }, [token, driverId]);
 
+  // Sync real earnings, completed trips, and restore any active trip from backend
+  const syncDriverOrders = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/orders`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        localStorage.removeItem('ridebook_driver_token');
+        setToken('');
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : data.orders || [];
+
+      const todayKey = new Date().toDateString();
+      const delivered = list.filter((o) => o.status === 'DELIVERED');
+      const todaysTotal = delivered
+        .filter((o) => new Date(o.updated_at || o.updatedAt || o.created_at || o.createdAt).toDateString() === todayKey)
+        .reduce((sum, o) => sum + Number(o.fare_amount ?? o.fareAmount ?? 0), 0);
+
+      setEarnings(Number(todaysTotal.toFixed(2)));
+      setCompletedTrips(
+        delivered.slice(0, 15).map((o) => ({
+          id: o.id,
+          type: o.order_type || o.orderType || 'RIDE',
+          route: `${String(o.pickup_address || o.pickupAddress || 'Pickup').split(',')[0]} → ${String(o.dropoff_address || o.dropoffAddress || 'Dropoff').split(',')[0]}`,
+          fare: Number(o.fare_amount ?? o.fareAmount ?? 0),
+          time: formatTripTime(o.updated_at || o.updatedAt || o.created_at || o.createdAt),
+        }))
+      );
+
+      // Restore active in-progress trip if page was refreshed
+      const inProgress = list.find((o) =>
+        ['ACCEPTED', 'PREPARING_OR_ENROUTE', 'PICKED_UP'].includes(o.status)
+      );
+      if (inProgress) {
+        setActiveTrip((prev) =>
+          prev || {
+            id: inProgress.id,
+            type: inProgress.order_type || inProgress.orderType || 'RIDE',
+            rider: 'Rider',
+            rating: '4.9',
+            pickup: inProgress.pickup_address || inProgress.pickupAddress || 'Pickup',
+            dropoff: inProgress.dropoff_address || inProgress.dropoffAddress || 'Dropoff',
+            pickupLat: inProgress.pickup_lat ?? inProgress.pickupLat ?? DEFAULT_DRIVER_POS.lat,
+            pickupLng: inProgress.pickup_lng ?? inProgress.pickupLng ?? DEFAULT_DRIVER_POS.lng,
+            dropoffLat: inProgress.dropoff_lat ?? inProgress.dropoffLat ?? DEFAULT_DRIVER_POS.lat,
+            dropoffLng: inProgress.dropoff_lng ?? inProgress.dropoffLng ?? DEFAULT_DRIVER_POS.lng,
+            fare: Number(inProgress.fare_amount ?? inProgress.fareAmount ?? 0),
+          }
+        );
+        setTripStage((prev) => (prev === 'IDLE' ? mapStatusToStage(inProgress.status) : prev));
+      }
+    } catch {
+      // Ignore network errors while offline
+    }
+  }, [token]);
+
+  useEffect(() => {
+    syncDriverOrders();
+  }, [syncDriverOrders]);
+
   // Connect to WebSocket Gateway for live offers & GPS location streaming
   useEffect(() => {
     if (!authReady) return;
@@ -164,6 +352,11 @@ export default function App() {
     });
     socket.on('driver:offer', (incoming) => {
       if (!incoming || activeTrip) return;
+      if (declinedOfferIdsRef.current.has(incoming.orderId)) return;
+      const expiresAt = incoming.expiresAt && incoming.expiresAt > Date.now()
+        ? incoming.expiresAt
+        : Date.now() + OFFER_TTL_MS;
+      setOfferNowMs(Date.now());
       setOffer({
         id: incoming.orderId,
         type: incoming.orderType || 'RIDE',
@@ -175,9 +368,11 @@ export default function App() {
         pickupLng: incoming.pickup?.lng ?? DEFAULT_DRIVER_POS.lng,
         dropoffLat: incoming.dropoff?.lat ?? DEFAULT_DRIVER_POS.lat,
         dropoffLng: incoming.dropoff?.lng ?? DEFAULT_DRIVER_POS.lng,
-        fare: incoming.fareAmount || 150,
+        fare: Number(incoming.fareAmount || 150),
         distance: incoming.roadDistanceKm ? `${incoming.roadDistanceKm} km` : 'Live',
+        expiresAt,
       });
+      addToast('New request received', `${incoming.pickup?.address || 'Pickup'} → ${incoming.dropoff?.address || 'Dropoff'}`, 'info');
     });
 
     const handleBeforeUnload = () => {
@@ -190,7 +385,7 @@ export default function App() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [authReady, driverId, activeTrip]);
+  }, [authReady, driverId, activeTrip, addToast]);
 
   // Stream driver GPS location to ws-gateway every 500ms when online (or notify offline immediately)
   useEffect(() => {
@@ -231,14 +426,13 @@ export default function App() {
     return () => clearInterval(timer);
   }, [authReady, online, driverId, driverPos, driverHeading, activeTrip?.id]);
 
-  // Slowly and smoothly move driver marker at constant speed when stage is EN_ROUTE or IN_PROGRESS
+  // Smoothly move driver marker at steady speed during EN_ROUTE or IN_PROGRESS
   useEffect(() => {
     if (!activeTrip || (tripStage !== 'EN_ROUTE' && tripStage !== 'IN_PROGRESS')) return;
     const targetLat = tripStage === 'EN_ROUTE' ? activeTrip.pickupLat : activeTrip.dropoffLat;
     const targetLng = tripStage === 'EN_ROUTE' ? activeTrip.pickupLng : activeTrip.dropoffLng;
 
-    const initialDist = Math.hypot(targetLat - driverPos.lat, targetLng - driverPos.lng);
-    // ~60 seconds (120 ticks at 500ms) for a full leg, slow and steady
+    const initialDist = Math.hypot(targetLat - driverPosRef.current.lat, targetLng - driverPosRef.current.lng);
     const stepSize = Math.max(initialDist / 120, 0.00008);
 
     const timer = setInterval(() => {
@@ -260,7 +454,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeTrip?.id, tripStage]);
 
-  // Poll API Gateway for incoming ride/courier orders
+  // Poll API Gateway as fallback for incoming assigned orders
   useEffect(() => {
     if (!online || activeTrip || !token) return;
     const timer = setInterval(async () => {
@@ -268,22 +462,16 @@ export default function App() {
         const res = await fetch(`${API_BASE}/orders`, {
           headers: { Authorization: `Bearer ${token}` },
         });
-        if (res.status === 401) {
-          localStorage.removeItem('ridebook_driver_token');
-          setToken('');
-          return;
-        }
         if (!res.ok) return;
         const data = await res.json();
         const list = Array.isArray(data) ? data : data.orders || [];
         const pending = list.find(
           (o) =>
-            o.status === 'PLACED' ||
-            o.status === 'DISPATCHING' ||
-            o.status === 'CREATED' ||
-            o.status === 'DRIVER_ASSIGNED'
+            !declinedOfferIdsRef.current.has(o.id) &&
+            (o.status === 'PLACED' || o.status === 'DISPATCHING' || o.status === 'CREATED')
         );
-        if (pending) {
+        if (pending && !offer) {
+          setOfferNowMs(Date.now());
           setOffer({
             id: pending.id,
             type: pending.orderType || pending.order_type || 'RIDE',
@@ -295,8 +483,9 @@ export default function App() {
             pickupLng: pending.pickupLng ?? pending.pickup_lng ?? 75.7873,
             dropoffLat: pending.dropoffLat ?? pending.dropoff_lat ?? 26.4499,
             dropoffLng: pending.dropoffLng ?? pending.dropoff_lng ?? 74.6399,
-            fare: pending.fareAmount ?? pending.fare_amount ?? pending.fare ?? 150,
+            fare: Number(pending.fareAmount ?? pending.fare_amount ?? pending.fare ?? 150),
             distance: 'Live',
+            expiresAt: Date.now() + OFFER_TTL_MS,
           });
         }
       } catch {
@@ -304,131 +493,296 @@ export default function App() {
       }
     }, 3000);
     return () => clearInterval(timer);
-  }, [online, activeTrip, token]);
+  }, [online, activeTrip, token, offer]);
 
+  const handleDeclineOffer = useCallback(
+    async (reason = 'DECLINED') => {
+      if (!offer) return;
+      const currentOffer = offer;
+      declinedOfferIdsRef.current.add(currentOffer.id);
+      setOffer(null);
+
+      if (currentOffer.id !== 'sample-order-1') {
+        try {
+          await fetch(`${API_BASE}/dispatch/offers/${currentOffer.id}/decline`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ driverId }),
+          });
+        } catch {
+          // Ignore network errors
+        }
+      }
+
+      addToast(
+        reason === 'TIMEOUT' ? 'Offer expired' : 'Offer declined',
+        reason === 'TIMEOUT'
+          ? 'Request timed out after 15 seconds.'
+          : 'Looking for the next nearby request.',
+        'info'
+      );
+    },
+    [offer, driverId, addToast]
+  );
+
+  // Live 15s countdown timer for incoming offer
+  useEffect(() => {
+    if (!offer?.expiresAt) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setOfferNowMs(now);
+      if (now >= offer.expiresAt) {
+        clearInterval(timer);
+        handleDeclineOffer('TIMEOUT');
+      }
+    }, 200);
+    return () => clearInterval(timer);
+  }, [offer?.id, offer?.expiresAt, handleDeclineOffer]);
+
+  // Map setup and markers
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
   const carMarkerRef = useRef(null);
+  const pickupMarkerRef = useRef(null);
+  const dropoffMarkerRef = useRef(null);
   const routeLineRef = useRef(null);
 
   useEffect(() => {
     if (!mapElRef.current || mapRef.current) return;
-    const map = L.map(mapElRef.current).setView([DEFAULT_DRIVER_POS.lat, DEFAULT_DRIVER_POS.lng], 13);
+    const map = L.map(mapElRef.current, { zoomControl: false }).setView(
+      [driverPosRef.current.lat, driverPosRef.current.lng],
+      13
+    );
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
 
-    carMarkerRef.current = L.marker([DEFAULT_DRIVER_POS.lat, DEFAULT_DRIVER_POS.lng], {
-      icon: createCarIcon(),
+    carMarkerRef.current = L.marker([driverPosRef.current.lat, driverPosRef.current.lng], {
+      icon: createCarIcon(0),
+      zIndexOffset: 500,
     })
-      .bindPopup('Your Vehicle (BR 01 AB 4821)')
+      .bindPopup('Your Vehicle (RJ 14 RB 4821)')
       .addTo(map);
 
     mapRef.current = map;
     return () => {
       map.remove();
       mapRef.current = null;
+      carMarkerRef.current = null;
+      pickupMarkerRef.current = null;
+      dropoffMarkerRef.current = null;
+      routeLineRef.current = null;
     };
   }, []);
 
-  // Update car marker & route polyline on map when driverPos or activeTrip changes
+  // Update car marker, heading, pickup/dropoff pins, and route polyline
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     if (carMarkerRef.current) {
       carMarkerRef.current.setLatLng([driverPos.lat, driverPos.lng]);
+      const el = carMarkerRef.current.getElement();
+      const rotator = el?.querySelector('.driver-car-rotator');
+      if (rotator) {
+        rotator.style.transform = `rotate(${driverHeading}deg)`;
+      }
     }
+
     if (routeLineRef.current) {
       routeLineRef.current.remove();
       routeLineRef.current = null;
     }
+    if (pickupMarkerRef.current) {
+      pickupMarkerRef.current.remove();
+      pickupMarkerRef.current = null;
+    }
+    if (dropoffMarkerRef.current) {
+      dropoffMarkerRef.current.remove();
+      dropoffMarkerRef.current = null;
+    }
+
     const trip = activeTrip || offer;
     if (trip) {
-      routeLineRef.current = L.polyline(
-        [
-          [driverPos.lat, driverPos.lng],
-          [trip.pickupLat, trip.pickupLng],
-          [trip.dropoffLat, trip.dropoffLng],
-        ],
-        { color: '#141414', weight: 4, opacity: 0.85 }
-      ).addTo(map);
+      pickupMarkerRef.current = L.marker([trip.pickupLat, trip.pickupLng], {
+        icon: createPinIcon('pickup', trip.pickup),
+      }).addTo(map);
+
+      dropoffMarkerRef.current = L.marker([trip.dropoffLat, trip.dropoffLng], {
+        icon: createPinIcon('dropoff', trip.dropoff),
+      }).addTo(map);
+
+      const coords =
+        tripStage === 'IN_PROGRESS'
+          ? [
+              [driverPos.lat, driverPos.lng],
+              [trip.dropoffLat, trip.dropoffLng],
+            ]
+          : [
+              [driverPos.lat, driverPos.lng],
+              [trip.pickupLat, trip.pickupLng],
+              [trip.dropoffLat, trip.dropoffLng],
+            ];
+
+      routeLineRef.current = L.polyline(coords, {
+        color: tripStage === 'IN_PROGRESS' ? '#16a34a' : '#141414',
+        weight: 4,
+        opacity: 0.88,
+      }).addTo(map);
     }
-  }, [driverPos, activeTrip, offer]);
+  }, [driverPos, driverHeading, activeTrip, offer, tripStage]);
+
+  // Fit bounds when a new offer or active trip appears
+  useEffect(() => {
+    const map = mapRef.current;
+    const trip = activeTrip || offer;
+    if (!map || !trip) return;
+    const bounds = L.latLngBounds([
+      [driverPosRef.current.lat, driverPosRef.current.lng],
+      [trip.pickupLat, trip.pickupLng],
+      [trip.dropoffLat, trip.dropoffLng],
+    ]);
+    map.fitBounds(bounds, { padding: [55, 55], maxZoom: 13 });
+  }, [activeTrip?.id, offer?.id]);
+
+  function handleHubChange(hubId) {
+    if (activeTrip) {
+      addToast('Trip in progress', 'Complete your current trip before switching hubs.', 'info');
+      return;
+    }
+    const hub = RAJASTHAN_HUBS.find((h) => h.id === hubId);
+    if (!hub) return;
+    setSelectedHubId(hub.id);
+    localStorage.setItem('ridebook_driver_hub', hub.id);
+    setDriverPos({ lat: hub.lat, lng: hub.lng });
+    setDriverHeading(0);
+    mapRef.current?.setView([hub.lat, hub.lng], 13, { animate: true });
+    addToast('Hub updated', `Repositioned to ${hub.name} Hub.`, 'success');
+  }
+
+  function handleToggleOnline() {
+    setOnline((prev) => {
+      const next = !prev;
+      if (!next) {
+        setOffer(null);
+        addToast('You are offline', 'Removed from active dispatch.', 'info');
+      } else {
+        addToast('You are online', 'Ready to receive ride & courier requests.', 'success');
+      }
+      return next;
+    });
+  }
 
   async function handleAcceptOffer() {
     if (!offer) return;
-    try {
-      await fetch(`${API_BASE}/orders/${offer.id}/assign-driver`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ driverId }),
-      });
-    } catch {
-      // Ignore if offline
+    const accepted = offer;
+    if (accepted.id !== 'sample-order-1') {
+      try {
+        await fetch(`${API_BASE}/orders/${accepted.id}/assign-driver`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ driverId }),
+        });
+      } catch {
+        // Ignore if offline
+      }
     }
-    setActiveTrip(offer);
+    setActiveTrip(accepted);
     setOffer(null);
     setTripStage('EN_ROUTE');
-  }
-
-  function handleDeclineOffer() {
-    setOffer(null);
+    addToast('Ride accepted', `Heading to pickup at ${accepted.pickup}.`, 'success');
   }
 
   async function updateOrderStage(nextStage, targetStatus) {
     if (!activeTrip) return;
     setTripStage(nextStage);
-    try {
-      await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ targetStatus }),
-      });
-    } catch {
-      // Ignore if offline
+    if (activeTrip.id !== 'sample-order-1') {
+      try {
+        await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ targetStatus }),
+        });
+      } catch {
+        // Ignore if offline
+      }
+    }
+    if (nextStage === 'ARRIVED') {
+      addToast('Arrived at pickup', 'Waiting for rider to board.', 'info');
+    } else if (nextStage === 'IN_PROGRESS') {
+      addToast('Trip started', `En route to ${activeTrip.dropoff}.`, 'success');
     }
   }
 
   async function handleCompleteTrip() {
     if (!activeTrip) return;
-    try {
-      await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ targetStatus: 'DELIVERED' }),
-      });
-    } catch {
-      // Ignore if offline
+    const finishedTrip = activeTrip;
+    if (finishedTrip.id !== 'sample-order-1') {
+      try {
+        await fetch(`${API_BASE}/orders/${finishedTrip.id}/transition`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ targetStatus: 'DELIVERED' }),
+        });
+      } catch {
+        // Ignore if offline
+      }
     }
-    setEarnings((e) => e + activeTrip.fare);
+    setEarnings((e) => Number((e + Number(finishedTrip.fare || 0)).toFixed(2)));
     setCompletedTrips((prev) => [
       {
-        id: activeTrip.id,
-        route: `${activeTrip.pickup.split(',')[0]} → ${activeTrip.dropoff.split(',')[0]}`,
-        fare: activeTrip.fare,
+        id: finishedTrip.id,
+        type: finishedTrip.type || 'RIDE',
+        route: `${String(finishedTrip.pickup).split(',')[0]} → ${String(finishedTrip.dropoff).split(',')[0]}`,
+        fare: finishedTrip.fare,
         time: 'Just now',
       },
       ...prev,
     ]);
     setActiveTrip(null);
     setTripStage('IDLE');
+    addToast('Trip completed', `Earned ${formatInr(finishedTrip.fare)}!`, 'success');
+    syncDriverOrders();
   }
+
+  const offerMetrics = useMemo(() => {
+    if (!offer) return null;
+    const toPickupKm = Number(
+      (haversineKm(driverPos.lat, driverPos.lng, offer.pickupLat, offer.pickupLng) * 1.22).toFixed(1)
+    );
+    const tripKm = Number(
+      (haversineKm(offer.pickupLat, offer.pickupLng, offer.dropoffLat, offer.dropoffLng) * 1.22).toFixed(1)
+    );
+    const remainingMs = Math.max(0, (offer.expiresAt || Date.now()) - offerNowMs);
+    const remainingSec = Math.ceil(remainingMs / 1000);
+    const progressPct = Math.max(0, Math.min(100, (remainingMs / OFFER_TTL_MS) * 100));
+    return { toPickupKm, tripKm, remainingSec, progressPct };
+  }, [offer, driverPos.lat, driverPos.lng, offerNowMs]);
+
+  const activeStageMetrics = useMemo(() => {
+    if (!activeTrip) return null;
+    const targetLat = tripStage === 'IN_PROGRESS' ? activeTrip.dropoffLat : activeTrip.pickupLat;
+    const targetLng = tripStage === 'IN_PROGRESS' ? activeTrip.dropoffLng : activeTrip.pickupLng;
+    const km = Number((haversineKm(driverPos.lat, driverPos.lng, targetLat, targetLng) * 1.22).toFixed(1));
+    const speedKmh = km > 40 ? 58 : 32;
+    const etaLabel = formatDuration((km / speedKmh) * 60);
+    return { km, etaLabel };
+  }, [activeTrip, tripStage, driverPos.lat, driverPos.lng]);
 
   return (
     <div className="min-h-screen bg-neutral-50 text-neutral-900 flex flex-col">
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 bg-white border-b border-neutral-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center">
               <Car className="w-4 h-4" />
@@ -436,16 +790,35 @@ export default function App() {
             <span className="text-lg font-bold tracking-tight">RideBook Driver</span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-neutral-100 text-sm font-semibold">
-              <IndianRupee className="w-3.5 h-3.5 text-amber-900" />
-              <span>{earnings} today</span>
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Hub Quick-Teleport Selector */}
+            <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-100 text-xs font-semibold text-neutral-800">
+              <Compass className="w-3.5 h-3.5 text-neutral-600" />
+              <select
+                value={selectedHubId}
+                disabled={Boolean(activeTrip)}
+                onChange={(e) => handleHubChange(e.target.value)}
+                aria-label="Driver starting hub"
+                className="bg-transparent focus:outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {RAJASTHAN_HUBS.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name} Hub
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <button
+            <div className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-neutral-100 text-sm font-semibold">
+              <IndianRupee className="w-3.5 h-3.5 text-amber-900" />
+              <span>{Number(earnings || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} today</span>
+            </div>
+
+            <SmoothButton
               type="button"
-              onClick={() => setOnline((o) => !o)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold transition-colors ${
+              showLoader={false}
+              onClick={handleToggleOnline}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold ${
                 online
                   ? 'bg-black text-white hover:bg-neutral-800'
                   : 'bg-neutral-200 text-neutral-700 hover:bg-neutral-300'
@@ -453,7 +826,7 @@ export default function App() {
             >
               <Power className="w-4 h-4" />
               <span>{online ? 'Online' : 'Offline'}</span>
-            </button>
+            </SmoothButton>
           </div>
         </div>
       </header>
@@ -462,21 +835,29 @@ export default function App() {
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
         {/* Left Controls */}
         <div className="lg:col-span-4 space-y-4">
-          {/* Incoming Offer */}
+          {/* Incoming Offer with 15s Countdown */}
           {online && offer && !activeTrip && (
-            <div className="rounded-2xl bg-white border border-neutral-200 p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="rb-panel-in relative overflow-hidden rounded-2xl bg-white border border-neutral-200 p-5 shadow-md space-y-4">
+              {/* Countdown progress bar */}
+              <div className="absolute top-0 left-0 right-0 h-1 bg-neutral-100">
+                <div
+                  className="h-full bg-amber-600 transition-all duration-200 ease-linear"
+                  style={{ width: `${offerMetrics?.progressPct ?? 100}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-0.5">
                 <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-900/10 text-amber-900">
-                  New {offer.type} Request
+                  New {offer.type} · {offerMetrics?.remainingSec ?? 15}s
                 </span>
-                <span className="text-lg font-bold text-neutral-900">₹{offer.fare}</span>
+                <span className="text-lg font-bold text-neutral-900">{formatInr(offer.fare)}</span>
               </div>
 
               <div className="flex items-center justify-between text-sm">
                 <span className="font-semibold text-neutral-900">{offer.rider}</span>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-600">
                   <Star className="w-3.5 h-3.5 text-amber-600 fill-amber-600" />
-                  {offer.rating} · {offer.distance}
+                  {offer.rating} · {offerMetrics?.toPickupKm ?? 0} km away · {offerMetrics?.tripKm ?? 0} km trip
                 </span>
               </div>
 
@@ -492,123 +873,203 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
-                <button
+                <SmoothButton
                   type="button"
-                  onClick={handleDeclineOffer}
-                  className="py-3 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                  onClick={() => handleDeclineOffer('DECLINED')}
+                  className="w-full py-3 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <XCircle className="w-4 h-4" />
                   <span>Decline</span>
-                </button>
-                <button
+                </SmoothButton>
+                <SmoothButton
                   type="button"
                   onClick={handleAcceptOffer}
-                  className="py-3 rounded-xl bg-black hover:bg-neutral-800 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full py-3 rounded-xl bg-black hover:bg-neutral-800 text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Accept</span>
-                </button>
+                </SmoothButton>
               </div>
             </div>
           )}
 
           {/* Active Trip */}
-          {activeTrip && (
-            <div className="rounded-2xl bg-neutral-900 text-white p-5 shadow-lg space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-800/40 text-amber-200">
-                  {tripStage.replace('_', ' ')}
-                </span>
-                <span className="text-base font-bold">₹{activeTrip.fare}</span>
-              </div>
+          {activeTrip && (() => {
+            const stageIndex = tripStage === 'IN_PROGRESS' ? 3 : tripStage === 'ARRIVED' ? 2 : 1;
+            const stageSubtitle =
+              tripStage === 'ARRIVED'
+                ? 'At pickup · Waiting for rider'
+                : tripStage === 'IN_PROGRESS'
+                  ? `${activeStageMetrics?.km ?? 0} km · ~${activeStageMetrics?.etaLabel ?? 'Live'} to dropoff`
+                  : `${activeStageMetrics?.km ?? 0} km · ~${activeStageMetrics?.etaLabel ?? 'Live'} to pickup`;
 
-              <div>
-                <p className="text-base font-bold">{activeTrip.rider}</p>
-                <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5" />
-                  {tripStage === 'IN_PROGRESS' ? activeTrip.dropoff : activeTrip.pickup}
-                </p>
-              </div>
+            return (
+              <div className="rb-panel-in rounded-2xl bg-neutral-900 text-white p-5 shadow-lg space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-800/40 text-amber-200">
+                    {tripStage.replace('_', ' ')}
+                  </span>
+                  <span className="text-base font-bold">{formatInr(activeTrip.fare)}</span>
+                </div>
 
-              {tripStage === 'EN_ROUTE' && (
-                <button
-                  type="button"
-                  onClick={() => updateOrderStage('ARRIVED', 'PREPARING_OR_ENROUTE')}
-                  className="w-full py-3 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 transition-colors"
-                >
-                  Arrived at Pickup
-                </button>
-              )}
-              {tripStage === 'ARRIVED' && (
-                <button
-                  type="button"
-                  onClick={() => updateOrderStage('IN_PROGRESS', 'PICKED_UP')}
-                  className="w-full py-3 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 transition-colors flex items-center justify-center gap-2"
-                >
-                  <Navigation className="w-4 h-4" />
-                  <span>Start Trip</span>
-                </button>
-              )}
-              {tripStage === 'IN_PROGRESS' && (
-                <button
-                  type="button"
-                  onClick={handleCompleteTrip}
-                  className="w-full py-3 rounded-xl bg-emerald-500 text-white text-sm font-semibold hover:bg-emerald-600 transition-colors"
-                >
-                  Complete Trip
-                </button>
-              )}
-            </div>
-          )}
+                {/* 3-Step Driver Progress Bar */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {['En Route', 'At Pickup', 'In Progress'].map((label, idx) => {
+                    const reached = stageIndex >= idx + 1;
+                    return (
+                      <div key={label} className="space-y-1">
+                        <div
+                          className={`h-1.5 rounded-full transition-colors duration-300 ${
+                            reached ? 'bg-emerald-400' : 'bg-neutral-700'
+                          }`}
+                        />
+                        <p
+                          className={`text-[10px] font-medium text-center ${
+                            reached ? 'text-white' : 'text-neutral-500'
+                          }`}
+                        >
+                          {label}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-base font-bold">{activeTrip.rider}</p>
+                    <span className="text-xs font-semibold text-emerald-300">{stageSubtitle}</span>
+                  </div>
+                  <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tripStage === 'IN_PROGRESS' ? activeTrip.dropoff : activeTrip.pickup}</span>
+                  </p>
+                </div>
+
+                {tripStage === 'EN_ROUTE' && (
+                  <SmoothButton
+                    type="button"
+                    onClick={() => updateOrderStage('ARRIVED', 'PREPARING_OR_ENROUTE')}
+                    className="w-full py-3 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200"
+                  >
+                    Arrived at Pickup
+                  </SmoothButton>
+                )}
+                {tripStage === 'ARRIVED' && (
+                  <SmoothButton
+                    type="button"
+                    onClick={() => updateOrderStage('IN_PROGRESS', 'PICKED_UP')}
+                    className="w-full py-3 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 flex items-center justify-center gap-2"
+                  >
+                    <Navigation className="w-4 h-4" />
+                    <span>Start Trip</span>
+                  </SmoothButton>
+                )}
+                {tripStage === 'IN_PROGRESS' && (
+                  <SmoothButton
+                    type="button"
+                    onClick={handleCompleteTrip}
+                    className="w-full py-3 rounded-xl bg-emerald-500 text-white text-sm font-semibold hover:bg-emerald-600"
+                  >
+                    Complete Trip
+                  </SmoothButton>
+                )}
+              </div>
+            );
+          })()}
 
           {!offer && !activeTrip && (
-            <div className="rounded-2xl bg-white border border-neutral-200 p-5 text-center space-y-2">
+            <div className="rb-panel-in rounded-2xl bg-white border border-neutral-200 p-5 text-center space-y-2.5">
               <p className="text-sm font-bold text-neutral-900">
                 {online ? 'Looking for nearby rides...' : 'You are currently offline'}
               </p>
               <p className="text-xs text-neutral-500">
                 {online
-                  ? 'Stay in high-demand areas like Jaipur & Udaipur.'
-                  : 'Go online to start receiving ride requests.'}
+                  ? 'Stay active in Jaipur, Ajmer, Bhilwara, Chittorgarh, Udaipur or Jodhpur.'
+                  : 'Go online to start receiving ride & courier requests.'}
               </p>
               {online && (
-                <button
+                <SmoothButton
                   type="button"
-                  onClick={() => setOffer(SAMPLE_OFFER)}
-                  className="mt-2 px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-neutral-900 transition-colors"
+                  onClick={() => {
+                    setOfferNowMs(Date.now());
+                    setOffer({ ...SAMPLE_OFFER, expiresAt: Date.now() + OFFER_TTL_MS });
+                  }}
+                  className="mt-1 px-4 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-neutral-900"
                 >
                   Simulate New Request
-                </button>
+                </SmoothButton>
               )}
             </div>
           )}
 
           {/* Recent Trips */}
           <div className="rounded-2xl bg-white border border-neutral-200 p-5 space-y-3">
-            <h2 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
-              <Clock className="w-4 h-4" /> Recent Trips
-            </h2>
-            <div className="divide-y divide-neutral-100">
-              {completedTrips.map((t) => (
-                <div key={t.id} className="py-2.5 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-semibold text-neutral-900">{t.route}</p>
-                    <p className="text-neutral-400">{t.time}</p>
-                  </div>
-                  <span className="font-bold text-neutral-900">₹{t.fare}</span>
-                </div>
-              ))}
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
+                <Clock className="w-4 h-4" /> Recent Trips
+              </h2>
+              <span className="text-[11px] font-semibold text-neutral-500">
+                {completedTrips.length} {completedTrips.length === 1 ? 'trip' : 'trips'}
+              </span>
             </div>
+            {completedTrips.length === 0 ? (
+              <p className="text-xs text-neutral-500 py-3 text-center">No completed trips yet.</p>
+            ) : (
+              <div className="divide-y divide-neutral-100 max-h-60 overflow-y-auto pr-1">
+                {completedTrips.map((t) => (
+                  <div key={t.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between text-xs gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-neutral-900 truncate">{t.route}</p>
+                      <p className="text-neutral-400">
+                        {t.type} · {t.time}
+                      </p>
+                    </div>
+                    <span className="font-bold text-neutral-900 shrink-0">{formatInr(t.fare)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right Map */}
+        {/* Right Map with Custom Controls */}
         <div className="lg:col-span-8">
-          <div className="w-full h-full min-h-[460px] lg:min-h-[580px] rounded-2xl overflow-hidden border border-neutral-200 shadow-sm">
+          <div className="relative w-full h-full min-h-[460px] lg:min-h-[580px] rounded-2xl overflow-hidden border border-neutral-200 shadow-sm">
             <div ref={mapElRef} className="w-full h-full min-h-[460px] lg:min-h-[580px]" />
+
+            <div className="absolute bottom-5 right-4 z-[400] flex flex-col bg-white rounded-xl shadow-lg border border-neutral-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => mapRef.current?.setView([driverPos.lat, driverPos.lng], 13, { animate: true })}
+                className="rb-btn-smooth p-2.5 hover:bg-neutral-100 text-neutral-900 border-b border-neutral-200"
+                aria-label="Center on vehicle"
+                title="Center on vehicle"
+              >
+                <LocateFixed className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => mapRef.current?.zoomIn()}
+                className="rb-btn-smooth p-2.5 hover:bg-neutral-100 text-neutral-900 border-b border-neutral-200"
+                aria-label="Zoom in"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => mapRef.current?.zoomOut()}
+                className="rb-btn-smooth p-2.5 hover:bg-neutral-100 text-neutral-900"
+                aria-label="Zoom out"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       </main>
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
