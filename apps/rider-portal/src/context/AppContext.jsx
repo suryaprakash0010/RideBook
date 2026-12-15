@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
-const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:8080';
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api';
+const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:4011';
 
 const AppContext = createContext(null);
 

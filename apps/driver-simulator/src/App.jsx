@@ -59,6 +59,39 @@ export default function App() {
     { id: 'ORD-90341', route: 'Bhilwara → Jodhpur', fare: 1850, time: '3h ago' },
   ]);
 
+  // Poll API Gateway for incoming ride/courier orders
+  useEffect(() => {
+    if (!online || activeTrip) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('http://localhost:4000/api/orders');
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : data.orders || [];
+        const pending = list.find((o) => o.status === 'DISPATCHING' || o.status === 'CREATED');
+        if (pending) {
+          setOffer({
+            id: pending.id,
+            type: pending.orderType || 'RIDE',
+            rider: pending.riderName || 'Rider',
+            rating: '4.9',
+            pickup: pending.pickupAddress || 'Jaipur',
+            dropoff: pending.dropoffAddress || 'Ajmer',
+            pickupLat: pending.pickupLat || 26.9124,
+            pickupLng: pending.pickupLng || 75.7873,
+            dropoffLat: pending.dropoffLat || 26.4499,
+            dropoffLng: pending.dropoffLng || 74.6399,
+            fare: pending.fare || 150,
+            distance: 'Live',
+          });
+        }
+      } catch {
+        // Ignore when offline
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [online, activeTrip]);
+
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
 

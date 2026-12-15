@@ -79,10 +79,38 @@ function createHubIcon(name) {
 
 export default function App() {
   const [cityFilter, setCityFilter] = useState('ALL');
-  const [orders] = useState(INITIAL_ORDERS);
+  const [orders, setOrders] = useState(INITIAL_ORDERS);
   const [healthMap, setHealthMap] = useState(() =>
     Object.fromEntries(SERVICES.map((s) => [s.name, { status: 'checking', latency: null }]))
   );
+
+  // Poll API Gateway for live orders
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('http://localhost:4000/api/orders');
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : data.orders || [];
+        if (list.length > 0) {
+          setOrders(
+            list.map((o) => ({
+              id: o.id,
+              type: o.orderType || 'RIDE',
+              city: (o.pickupAddress || 'Jaipur').split(',')[0],
+              route: `${o.pickupAddress || 'Jaipur'} → ${o.dropoffAddress || 'Ajmer'}`,
+              driver: o.driverName || 'Assigned Driver',
+              fare: o.fare || 150,
+              status: o.status || 'DISPATCHING',
+            }))
+          );
+        }
+      } catch {
+        // Keep current orders if offline
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, []);
 
   async function checkAllHealth() {
     const results = await Promise.all(
