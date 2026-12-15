@@ -6,7 +6,10 @@ export default function ActivityPage() {
   const { history } = useApp();
   const [filter, setFilter] = useState('ALL');
 
-  const items = history.filter((item) => (filter === 'ALL' ? true : item.type === filter));
+  const isCourierType = (type) => ['COURIER', 'DELIVERY', 'PARCEL'].includes(type);
+  const items = history.filter((item) =>
+    filter === 'ALL' ? true : filter === 'COURIER' ? isCourierType(item.type) : item.type === filter
+  );
 
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
@@ -39,7 +42,7 @@ export default function ActivityPage() {
           >
             <div className="flex items-start gap-4">
               <div className="w-11 h-11 rounded-xl bg-neutral-100 flex items-center justify-center shrink-0">
-                {item.type === 'COURIER' ? (
+                {isCourierType(item.type) ? (
                   <Package className="w-5 h-5 text-amber-900" />
                 ) : (
                   <Car className="w-5 h-5 text-neutral-900" />

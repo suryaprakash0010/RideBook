@@ -19,7 +19,7 @@ import { PRESET_LOCATIONS, VEHICLE_OPTIONS } from '../data/locations';
 import { useApp } from '../context/AppContext';
 
 export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
-  const { activeOrder, createOrder, cancelActiveOrder, addToast } = useApp();
+  const { activeOrder, driverLocation, createOrder, cancelActiveOrder, dismissActiveOrder, addToast } = useApp();
 
   const [pickup, setPickup] = useState(PRESET_LOCATIONS[0]);
   const [dropoff, setDropoff] = useState(PRESET_LOCATIONS[1]);
@@ -132,9 +132,13 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
   async function handleBookCourier(e) {
     e.preventDefault();
     await createOrder({
-      orderType: 'COURIER',
+      orderType: 'DELIVERY',
       pickupAddress: pickup.name,
       dropoffAddress: dropoff.name,
+      pickupLat: pickup.lat,
+      pickupLng: pickup.lng,
+      dropoffLat: dropoff.lat,
+      dropoffLng: dropoff.lng,
       vehicleName: `Courier (${courierMode})`,
       fare: 89,
       recipientName: recipientName || 'Recipient',
@@ -562,39 +566,110 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
           )}
 
           {/* Active Order Card */}
-          {activeOrder && (
-            <div className="rounded-2xl bg-neutral-900 text-white p-5 shadow-lg space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-800/40 text-amber-200">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  {activeOrder.status}
-                </span>
-                <button
-                  type="button"
-                  onClick={cancelActiveOrder}
-                  className="text-xs text-neutral-400 hover:text-white flex items-center gap-1"
-                >
-                  <X className="w-3.5 h-3.5" /> Cancel
-                </button>
+          {activeOrder && (() => {
+            const st = activeOrder.status;
+            const isFinished = st === 'DELIVERED' || st === 'COMPLETED';
+            const stageStep =
+              isFinished ? 4 :
+              st === 'PICKED_UP' || st === 'IN_PROGRESS' ? 3 :
+              st === 'PREPARING_OR_ENROUTE' || st === 'DRIVER_ARRIVED' ? 2 :
+              st === 'ACCEPTED' || st === 'DRIVER_ASSIGNED' ? 1 : 0;
+            const statusLabels = {
+              PLACED: 'Finding Driver',
+              DISPATCHING: 'Finding Driver',
+              ACCEPTED: 'Ride Confirmed',
+              DRIVER_ASSIGNED: 'Ride Confirmed',
+              PREPARING_OR_ENROUTE: 'Driver Arrived',
+              DRIVER_ARRIVED: 'Driver Arrived',
+              PICKED_UP: 'Ride Started',
+              IN_PROGRESS: 'Ride Started',
+              DELIVERED: 'Ride Finished',
+              COMPLETED: 'Ride Finished',
+            };
+            const statusTitle = statusLabels[st] || st;
+            const steps = ['Confirmed', 'Arrived', 'Started', 'Finished'];
+
+            return (
+              <div className="rounded-2xl bg-white text-neutral-900 border border-neutral-200 p-5 shadow-lg space-y-3">
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full ${
+                      isFinished
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : stageStep >= 3
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {statusTitle}
+                  </span>
+                  {isFinished ? (
+                    <button
+                      type="button"
+                      onClick={dismissActiveOrder}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-neutral-900 text-white hover:bg-neutral-800 transition-colors"
+                    >
+                      Done
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={cancelActiveOrder}
+                      className="text-xs text-neutral-500 hover:text-neutral-900 flex items-center gap-1 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" /> Cancel
+                    </button>
+                  )}
+                </div>
+
+                {/* Live Ride Progress Bar */}
+                <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  {steps.map((label, idx) => {
+                    const reached = stageStep >= idx + 1;
+                    return (
+                      <div key={label} className="space-y-1">
+                        <div
+                          className={`h-1.5 rounded-full transition-colors duration-300 ${
+                            reached ? 'bg-black' : 'bg-neutral-200'
+                          }`}
+                        />
+                        <p
+                          className={`text-[10px] font-medium text-center ${
+                            reached ? 'text-neutral-900' : 'text-neutral-400'
+                          }`}
+                        >
+                          {label}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <p className="text-base font-bold text-neutral-900">
+                    {activeOrder.driver?.name || (stageStep >= 1 ? 'Driver Assigned' : 'Matching nearby driver...')} ·{' '}
+                    <span className="text-amber-700">
+                      {isFinished ? 'Arrived' : activeOrder.driver?.eta || '3 min'}
+                    </span>
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    {activeOrder.driver?.vehicle || activeOrder.vehicleName || 'RideBook Go'} ·{' '}
+                    {activeOrder.driver?.plate || 'BR 01 AB 4821'}
+                  </p>
+                </div>
+                <div className="pt-2 border-t border-neutral-200 text-xs text-neutral-600 flex justify-between">
+                  <span>
+                    {activeOrder.pickupAddress || activeOrder.pickup_address} &rarr;{' '}
+                    {activeOrder.dropoffAddress || activeOrder.dropoff_address}
+                  </span>
+                  <span className="font-bold text-neutral-900">
+                    ₹{activeOrder.fare ?? activeOrder.fareAmount ?? activeOrder.fare_amount ?? 0}
+                  </span>
+                </div>
               </div>
-              <div>
-                <p className="text-base font-bold">
-                  {activeOrder.driver?.name || 'Driver Assigned'} ·{' '}
-                  <span className="text-amber-300">{activeOrder.driver?.eta || '3 min'}</span>
-                </p>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  {activeOrder.driver?.vehicle || activeOrder.vehicleName} ·{' '}
-                  {activeOrder.driver?.plate || 'BR 01 AB 4821'}
-                </p>
-              </div>
-              <div className="pt-2 border-t border-neutral-800 text-xs text-neutral-300 flex justify-between">
-                <span>
-                  {activeOrder.pickupAddress} &rarr; {activeOrder.dropoffAddress}
-                </span>
-                <span className="font-bold text-white">₹{activeOrder.fare}</span>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Right Column: Interactive Map */}
@@ -605,6 +680,7 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
             pinMode={pinMode}
             onMapSelect={handleMapSelect}
             activeOrder={activeOrder}
+            driverLocation={driverLocation}
           />
         </div>
       </div>

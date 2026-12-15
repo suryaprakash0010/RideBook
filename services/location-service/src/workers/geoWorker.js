@@ -30,10 +30,10 @@ function analyzeGpsPing({ prev, current }) {
   const dtHours = Math.max((current.timestamp - prev.ts) / 3600000, 1 / 3600);
   const distanceKm = haversineKm(prev.lat, prev.lng, current.lat, current.lng);
   const speedKmh = Number((distanceKm / dtHours).toFixed(2));
-  const isAnomaly = speedKmh > 180 || Boolean(current.simulateSpoof);
+  const isAnomaly = Boolean(current.simulateSpoof) || (!current.isSimulator && speedKmh > 180);
 
   // Road-snapping smoothing heuristic (dampen micro-GPS drift < 8 meters)
-  const alpha = distanceKm < 0.008 ? 0.35 : 0.85;
+  const alpha = current.isSimulator ? 1 : distanceKm < 0.008 ? 0.35 : 0.85;
   const snappedLat = Number((prev.lat + alpha * (current.lat - prev.lat)).toFixed(6));
   const snappedLng = Number((prev.lng + alpha * (current.lng - prev.lng)).toFixed(6));
 

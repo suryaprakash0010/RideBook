@@ -166,6 +166,7 @@ async function handleGpsPing(ping) {
     driverId,
     lat: analysis.snappedLat,
     lng: analysis.snappedLng,
+    heading: Number(ping.heading || 0),
     speedKmh: analysis.speedKmh,
     h3Cell,
     vehicleType: vehicleType || 'SEDAN',

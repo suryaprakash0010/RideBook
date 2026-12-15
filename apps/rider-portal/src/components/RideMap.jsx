@@ -1,24 +1,30 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { Plus, Minus, LocateFixed } from 'lucide-react';
-import { NEARBY_CARS } from '../data/locations';
 
 function createCarIcon(heading = 0) {
   return L.divIcon({
     className: 'custom-car-marker',
     html: `
-      <div style="transform: rotate(${heading}deg); width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;">
-        <svg viewBox="0 0 36 36" width="26" height="26" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="8" y="4" width="20" height="28" rx="6" fill="#FFFFFF" stroke="#141414" stroke-width="2"/>
-          <rect x="10.5" y="9" width="15" height="7" rx="2" fill="#141414"/>
-          <rect x="11" y="21" width="14" height="5" rx="1.5" fill="#525252"/>
-          <circle cx="11" cy="6" r="1.5" fill="#D4A373"/>
-          <circle cx="25" cy="6" r="1.5" fill="#D4A373"/>
+      <div class="car-rotator" style="transform: rotate(${heading}deg); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.32));">
+        <svg viewBox="0 0 40 40" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="6" y="9" width="3" height="7" rx="1.5" fill="#171717"/>
+          <rect x="31" y="9" width="3" height="7" rx="1.5" fill="#171717"/>
+          <rect x="6" y="24" width="3" height="7" rx="1.5" fill="#171717"/>
+          <rect x="31" y="24" width="3" height="7" rx="1.5" fill="#171717"/>
+          <rect x="9" y="4" width="22" height="32" rx="8" fill="#141414" stroke="#FFFFFF" stroke-width="2"/>
+          <path d="M12 11C12 9.89543 12.8954 9 14 9H26C27.1046 9 28 9.89543 28 11V16.5C28 17.3284 27.3284 18 26.5 18H13.5C12.6716 18 12 17.3284 12 16.5V11Z" fill="#38BDF8" fill-opacity="0.85"/>
+          <rect x="13" y="19.5" width="14" height="6.5" rx="2" fill="#262626"/>
+          <path d="M13 28H27L26 31.5C25.7 32.4 24.9 33 24 33H16C15.1 33 14.3 32.4 14 31.5L13 28Z" fill="#525252"/>
+          <rect x="11.5" y="5" width="4.5" height="2" rx="1" fill="#FDE047"/>
+          <rect x="24" y="5" width="4.5" height="2" rx="1" fill="#FDE047"/>
+          <rect x="11.5" y="33.5" width="4.5" height="1.5" rx="0.75" fill="#EF4444"/>
+          <rect x="24" y="33.5" width="4.5" height="1.5" rx="0.75" fill="#EF4444"/>
         </svg>
       </div>
     `,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
+    iconSize: [38, 38],
+    iconAnchor: [19, 19],
   });
 }
 
@@ -52,12 +58,17 @@ export default function RideMap({
   pinMode,
   onMapSelect,
   activeOrder,
+  driverLocation,
 }) {
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
   const pickupMarkerRef = useRef(null);
   const dropoffMarkerRef = useRef(null);
+  const driverMarkerRef = useRef(null);
   const routeLineRef = useRef(null);
+  const driverRouteLineRef = useRef(null);
+  const animFrameRef = useRef(null);
+  const currentCarStateRef = useRef(null);
 
   useEffect(() => {
     if (!mapElRef.current || mapRef.current) return;
@@ -69,10 +80,6 @@ export default function RideMap({
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
-
-    NEARBY_CARS.forEach((car) => {
-      L.marker([car.lat, car.lng], { icon: createCarIcon(car.heading) }).addTo(map);
-    });
 
     mapRef.current = map;
     return () => {
@@ -141,15 +148,143 @@ export default function RideMap({
     } else {
       map.setView([pickup.lat, pickup.lng], 14);
     }
-  }, [pickup, dropoff, activeOrder]);
+  }, [pickup, dropoff]);
+
+  // Live driver marker & stage-based route movement with smooth interpolation
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+
+    if (!driverLocation) {
+      if (driverMarkerRef.current) {
+        driverMarkerRef.current.remove();
+        driverMarkerRef.current = null;
+      }
+      if (driverRouteLineRef.current) {
+        driverRouteLineRef.current.remove();
+        driverRouteLineRef.current = null;
+      }
+      currentCarStateRef.current = null;
+      return;
+    }
+
+    const targetLat = driverLocation.lat;
+    const targetLng = driverLocation.lng;
+    const targetHeading = driverLocation.heading || 0;
+    const status = activeOrder?.status;
+
+    const getRouteTarget = () => {
+      if (
+        status === 'ACCEPTED' ||
+        status === 'DRIVER_ASSIGNED' ||
+        status === 'EN_ROUTE' ||
+        status === 'PREPARING_OR_ENROUTE' ||
+        status === 'DRIVER_ARRIVED'
+      ) {
+        return { latlng: [pickup.lat, pickup.lng], style: { color: '#2563eb', weight: 4, dashArray: '6, 8', opacity: 0.9 } };
+      }
+      if ((status === 'PICKED_UP' || status === 'IN_PROGRESS') && dropoff) {
+        return { latlng: [dropoff.lat, dropoff.lng], style: { color: '#16a34a', weight: 4, opacity: 0.95 } };
+      }
+      return null;
+    };
+
+    const routeTarget = getRouteTarget();
+    if (!routeTarget && driverRouteLineRef.current) {
+      driverRouteLineRef.current.remove();
+      driverRouteLineRef.current = null;
+    }
+
+    if (!driverMarkerRef.current || !currentCarStateRef.current) {
+      const pos = [targetLat, targetLng];
+      driverMarkerRef.current = L.marker(pos, {
+        icon: createCarIcon(targetHeading),
+      }).addTo(map);
+      currentCarStateRef.current = { lat: targetLat, lng: targetLng, heading: targetHeading };
+      if (routeTarget) {
+        if (driverRouteLineRef.current) {
+          driverRouteLineRef.current.setLatLngs([pos, routeTarget.latlng]);
+          driverRouteLineRef.current.setStyle(routeTarget.style);
+        } else {
+          driverRouteLineRef.current = L.polyline([pos, routeTarget.latlng], routeTarget.style).addTo(map);
+        }
+      }
+      map.panTo(pos, { animate: true, duration: 0.6 });
+      return;
+    }
+
+    const startState = { ...currentCarStateRef.current };
+    if (routeTarget) {
+      if (driverRouteLineRef.current) {
+        driverRouteLineRef.current.setLatLngs([[startState.lat, startState.lng], routeTarget.latlng]);
+        driverRouteLineRef.current.setStyle(routeTarget.style);
+      } else {
+        driverRouteLineRef.current = L.polyline(
+          [[startState.lat, startState.lng], routeTarget.latlng],
+          routeTarget.style
+        ).addTo(map);
+      }
+    }
+
+    // Shortest-angle interpolation for heading
+    const deltaHeading = ((targetHeading - startState.heading + 540) % 360) - 180;
+    // Slightly longer than the 500ms GPS tick so motion is continuous, slow, and smooth
+    const duration = 520;
+    const startTime = performance.now();
+
+    const animate = (now) => {
+      const elapsed = now - startTime;
+      const t = Math.min(elapsed / duration, 1);
+
+      const lat = startState.lat + (targetLat - startState.lat) * t;
+      const lng = startState.lng + (targetLng - startState.lng) * t;
+      const heading = startState.heading + deltaHeading * t;
+
+      currentCarStateRef.current = { lat, lng, heading };
+      if (driverMarkerRef.current) {
+        driverMarkerRef.current.setLatLng([lat, lng]);
+        const el = driverMarkerRef.current.getElement();
+        const rotator = el?.querySelector('.car-rotator');
+        if (rotator) {
+          rotator.style.transform = `rotate(${heading}deg)`;
+        }
+      }
+      if (driverRouteLineRef.current && routeTarget) {
+        driverRouteLineRef.current.setLatLngs([[lat, lng], routeTarget.latlng]);
+      }
+
+      if (t < 1) {
+        animFrameRef.current = requestAnimationFrame(animate);
+      } else {
+        animFrameRef.current = null;
+      }
+    };
+
+    animFrameRef.current = requestAnimationFrame(animate);
+    if (!map.getBounds().pad(-0.15).contains([targetLat, targetLng])) {
+      map.panTo([targetLat, targetLng], { animate: true, duration: 1.0, easeLinearity: 1 });
+    }
+
+    return () => {
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+    };
+  }, [driverLocation, activeOrder?.status, pickup, dropoff]);
 
   return (
     <div className="relative w-full h-full rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-100 shadow-sm">
       <div ref={mapElRef} className="w-full h-full min-h-[420px] lg:min-h-[560px]" />
 
       {pinMode && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-black text-white text-xs font-semibold px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
-          <LocateFixed className="w-3.5 h-3.5 text-amber-300" />
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-white text-neutral-900 border border-neutral-200 text-xs font-semibold px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
+          <LocateFixed className="w-3.5 h-3.5 text-amber-600" />
           <span>Click anywhere on the map to set {pinMode} location</span>
         </div>
       )}
