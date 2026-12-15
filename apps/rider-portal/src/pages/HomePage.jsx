@@ -62,8 +62,8 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
 
   const [pickup, setPickup] = useState(PRESET_LOCATIONS[0]);
   const [dropoff, setDropoff] = useState(PRESET_LOCATIONS[1]);
-  const [pickupQuery, setPickupQuery] = useState(PRESET_LOCATIONS[0].name);
-  const [dropoffQuery, setDropoffQuery] = useState(PRESET_LOCATIONS[1].name);
+  const [pickupQuery, setPickupQuery] = useState('');
+  const [dropoffQuery, setDropoffQuery] = useState('');
   const [swapRotated, setSwapRotated] = useState(false);
 
   const [activeField, setActiveField] = useState(null); // 'pickup' | 'dropoff' | null
@@ -202,10 +202,12 @@ export default function HomePage({ serviceTab = 'ride', onServiceTabChange }) {
   function handleSwapLocations() {
     const prevPickup = pickup;
     const prevDropoff = dropoff;
+    const prevPickupQ = pickupQuery;
+    const prevDropoffQ = dropoffQuery;
     setPickup(prevDropoff);
     setDropoff(prevPickup);
-    setPickupQuery(prevDropoff.name);
-    setDropoffQuery(prevPickup.name);
+    setPickupQuery(prevDropoffQ);
+    setDropoffQuery(prevPickupQ);
     setSwapRotated((r) => !r);
     setActiveField(null);
   }
