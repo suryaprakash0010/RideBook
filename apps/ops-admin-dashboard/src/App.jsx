@@ -8,7 +8,19 @@ import {
   Activity,
   RefreshCw,
   MapPin,
+  Server,
 } from 'lucide-react';
+
+const SERVICES = [
+  { name: 'API Gateway', port: 8080, url: 'http://localhost:8080/health' },
+  { name: 'WS Gateway 1', port: 4011, url: 'http://localhost:4011/health' },
+  { name: 'WS Gateway 2', port: 4012, url: 'http://localhost:4012/health' },
+  { name: 'Location Service', port: 4001, url: 'http://localhost:4001/health' },
+  { name: 'Dispatch Service', port: 4002, url: 'http://localhost:4002/health' },
+  { name: 'Order Service', port: 4003, url: 'http://localhost:4003/health' },
+  { name: 'Tracking Service', port: 4004, url: 'http://localhost:4004/health' },
+  { name: 'Notification Worker', port: 4005, url: 'http://localhost:4005/health' },
+];
 
 const HUBS = [
   { id: 'jaipur', name: 'Jaipur', lat: 26.9124, lng: 75.7873, drivers: 42 },
@@ -68,6 +80,29 @@ function createHubIcon(name) {
 export default function App() {
   const [cityFilter, setCityFilter] = useState('ALL');
   const [orders] = useState(INITIAL_ORDERS);
+  const [healthMap, setHealthMap] = useState(() =>
+    Object.fromEntries(SERVICES.map((s) => [s.name, { status: 'checking', latency: null }]))
+  );
+
+  async function checkAllHealth() {
+    const results = await Promise.all(
+      SERVICES.map(async (svc) => {
+        const start = performance.now();
+        try {
+          const res = await fetch(svc.url, { signal: AbortSignal.timeout(1500) });
+          const latency = Math.round(performance.now() - start);
+          return [svc.name, { status: res.ok ? 'healthy' : 'degraded', latency }];
+        } catch {
+          return [svc.name, { status: 'offline', latency: null }];
+        }
+      })
+    );
+    setHealthMap(Object.fromEntries(results));
+  }
+
+  useEffect(() => {
+    checkAllHealth();
+  }, []);
 
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
@@ -196,6 +231,54 @@ export default function App() {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+
+        {/* Server Health & Microservices */}
+        <div className="rounded-2xl bg-white border border-neutral-200 p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-neutral-900 flex items-center gap-2">
+              <Server className="w-4 h-4" /> Microservices &amp; Server Health
+            </h2>
+            <button
+              type="button"
+              onClick={checkAllHealth}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-xs font-semibold text-neutral-900 transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Check Health</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {SERVICES.map((svc) => {
+              const info = healthMap[svc.name] || { status: 'offline', latency: null };
+              const badgeColor =
+                info.status === 'healthy'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : info.status === 'checking'
+                    ? 'bg-neutral-100 text-neutral-600'
+                    : 'bg-rose-50 text-rose-700';
+              return (
+                <div
+                  key={svc.name}
+                  className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <p className="text-xs font-bold text-neutral-900">{svc.name}</p>
+                    <p className="text-[11px] text-neutral-500">
+                      Port {svc.port}
+                      {info.latency !== null ? ` · ${info.latency}ms` : ''}
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full capitalize ${badgeColor}`}
+                  >
+                    {info.status}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       </main>
