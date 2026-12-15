@@ -17,6 +17,28 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api
 const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:4011';
 const DRIVER_ID = 'driver-1';
 const DEFAULT_DRIVER_POS = { lat: 26.9124, lng: 75.7873 };
+const SAMPLE_OFFER = {
+  id: 'sample-order-1',
+  type: 'RIDE',
+  rider: 'Demo Rider',
+  rating: '4.9',
+  pickup: 'Jaipur',
+  dropoff: 'Ajmer',
+  pickupLat: 26.9124,
+  pickupLng: 75.7873,
+  dropoffLat: 26.4499,
+  dropoffLng: 74.6399,
+  fare: 5715,
+  distance: '125 km',
+};
+
+function computeHeading(fromLat, fromLng, toLat, toLng) {
+  const dLat = toLat - fromLat;
+  const dLng = toLng - fromLng;
+  if (Math.abs(dLat) < 1e-7 && Math.abs(dLng) < 1e-7) return 0;
+  const rad = Math.atan2(dLng, dLat);
+  return ((rad * 180) / Math.PI + 360) % 360;
+}
 
 function createCarIcon() {
   return L.divIcon({
@@ -51,15 +73,94 @@ export default function App() {
   const [activeTrip, setActiveTrip] = useState(null);
   const [tripStage, setTripStage] = useState('IDLE'); // IDLE | EN_ROUTE | ARRIVED | IN_PROGRESS
   const [driverPos, setDriverPos] = useState(DEFAULT_DRIVER_POS);
+  const [driverHeading, setDriverHeading] = useState(0);
   const [completedTrips, setCompletedTrips] = useState([]);
+  const [token, setToken] = useState(() => localStorage.getItem('ridebook_driver_token') || '');
+  const [driverId, setDriverId] = useState(() => localStorage.getItem('ridebook_driver_id') || DRIVER_ID);
+  const [authReady, setAuthReady] = useState(() => Boolean(localStorage.getItem('ridebook_driver_id')));
   const socketRef = useRef(null);
+  const driverPosRef = useRef(driverPos);
+  const driverHeadingRef = useRef(driverHeading);
+  const onlineRef = useRef(online);
+  driverPosRef.current = driverPos;
+  driverHeadingRef.current = driverHeading;
+  onlineRef.current = online;
+
+  // Obtain a JWT token for authenticated API Gateway requests (/api/orders)
+  useEffect(() => {
+    if (token && driverId !== DRIVER_ID) {
+      setAuthReady(true);
+      return;
+    }
+    let cancelled = false;
+    async function authenticateDriver() {
+      const password = 'Password123!';
+      const savedEmail = localStorage.getItem('ridebook_driver_email') || 'driver-sim@ridebook.local';
+      try {
+        let res = await fetch(`${API_BASE}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: savedEmail, password }),
+        });
+        let usedEmail = savedEmail;
+        if (!res.ok) {
+          res = await fetch(`${API_BASE}/auth/register`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: savedEmail, password, fullName: 'Driver One', role: 'DRIVER' }),
+          });
+          if (res.status === 409) {
+            usedEmail = `driver-sim-${Date.now()}@ridebook.local`;
+            res = await fetch(`${API_BASE}/auth/register`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: usedEmail, password, fullName: 'Driver One', role: 'DRIVER' }),
+            });
+          }
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.token && !cancelled) {
+            localStorage.setItem('ridebook_driver_email', usedEmail);
+            localStorage.setItem('ridebook_driver_token', data.token);
+            setToken(data.token);
+            if (data.user?.id) {
+              localStorage.setItem('ridebook_driver_id', data.user.id);
+              setDriverId(data.user.id);
+            }
+          }
+        }
+      } catch {
+        // Ignore when offline
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    }
+    authenticateDriver();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, driverId]);
 
   // Connect to WebSocket Gateway for live offers & GPS location streaming
   useEffect(() => {
+    if (!authReady) return;
     const socket = io(WS_URL, { transports: ['websocket', 'polling'] });
     socketRef.current = socket;
     socket.on('connect', () => {
-      socket.emit('driver:register', { driverId: DRIVER_ID, vehicleType: 'SEDAN' });
+      socket.emit('driver:register', { driverId, vehicleType: 'SEDAN' });
+      if (onlineRef.current) {
+        socket.emit('driver:location', {
+          driverId,
+          lat: driverPosRef.current.lat,
+          lng: driverPosRef.current.lng,
+          heading: driverHeadingRef.current,
+          vehicleType: 'SEDAN',
+          activeOrderId: activeTrip?.id || null,
+          isSimulator: true,
+          timestamp: Date.now(),
+        });
+      }
     });
     socket.on('driver:offer', (incoming) => {
       if (!incoming || activeTrip) return;
@@ -78,78 +179,123 @@ export default function App() {
         distance: incoming.roadDistanceKm ? `${incoming.roadDistanceKm} km` : 'Live',
       });
     });
+
+    const handleBeforeUnload = () => {
+      socket.emit('driver:offline', { driverId });
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [activeTrip]);
+  }, [authReady, driverId, activeTrip]);
 
-  // Stream driver GPS location to ws-gateway every 2s when online
+  // Stream driver GPS location to ws-gateway every 500ms when online (or notify offline immediately)
   useEffect(() => {
-    if (!online) return;
+    if (!authReady) return;
+    if (!online) {
+      if (socketRef.current?.connected) {
+        socketRef.current.emit('driver:offline', { driverId });
+      }
+      return;
+    }
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('driver:register', { driverId, vehicleType: 'SEDAN' });
+      socketRef.current.emit('driver:location', {
+        driverId,
+        lat: driverPos.lat,
+        lng: driverPos.lng,
+        heading: driverHeading,
+        vehicleType: 'SEDAN',
+        activeOrderId: activeTrip?.id || null,
+        isSimulator: true,
+        timestamp: Date.now(),
+      });
+    }
     const timer = setInterval(() => {
       if (socketRef.current?.connected) {
         socketRef.current.emit('driver:location', {
-          driverId: DRIVER_ID,
+          driverId,
           lat: driverPos.lat,
           lng: driverPos.lng,
-          heading: 0,
+          heading: driverHeading,
           vehicleType: 'SEDAN',
           activeOrderId: activeTrip?.id || null,
+          isSimulator: true,
           timestamp: Date.now(),
         });
       }
-    }, 2000);
+    }, 500);
     return () => clearInterval(timer);
-  }, [online, driverPos, activeTrip?.id]);
+  }, [authReady, online, driverId, driverPos, driverHeading, activeTrip?.id]);
 
-  // Smoothly move driver marker on map when stage is EN_ROUTE or IN_PROGRESS
+  // Slowly and smoothly move driver marker at constant speed when stage is EN_ROUTE or IN_PROGRESS
   useEffect(() => {
     if (!activeTrip || (tripStage !== 'EN_ROUTE' && tripStage !== 'IN_PROGRESS')) return;
     const targetLat = tripStage === 'EN_ROUTE' ? activeTrip.pickupLat : activeTrip.dropoffLat;
     const targetLng = tripStage === 'EN_ROUTE' ? activeTrip.pickupLng : activeTrip.dropoffLng;
+
+    const initialDist = Math.hypot(targetLat - driverPos.lat, targetLng - driverPos.lng);
+    // ~60 seconds (120 ticks at 500ms) for a full leg, slow and steady
+    const stepSize = Math.max(initialDist / 120, 0.00008);
 
     const timer = setInterval(() => {
       setDriverPos((prev) => {
         const dLat = targetLat - prev.lat;
         const dLng = targetLng - prev.lng;
         const dist = Math.hypot(dLat, dLng);
-        if (dist < 0.0005) {
+        if (dist <= stepSize || dist < 0.00015) {
           return { lat: targetLat, lng: targetLng };
         }
-        const step = 0.08;
+        setDriverHeading(computeHeading(prev.lat, prev.lng, targetLat, targetLng));
+        const ratio = stepSize / dist;
         return {
-          lat: prev.lat + dLat * step,
-          lng: prev.lng + dLng * step,
+          lat: prev.lat + dLat * ratio,
+          lng: prev.lng + dLng * ratio,
         };
       });
-    }, 800);
+    }, 500);
     return () => clearInterval(timer);
-  }, [activeTrip, tripStage]);
+  }, [activeTrip?.id, tripStage]);
 
   // Poll API Gateway for incoming ride/courier orders
   useEffect(() => {
-    if (!online || activeTrip) return;
+    if (!online || activeTrip || !token) return;
     const timer = setInterval(async () => {
       try {
-        const res = await fetch('http://localhost:4000/api/orders');
+        const res = await fetch(`${API_BASE}/orders`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          localStorage.removeItem('ridebook_driver_token');
+          setToken('');
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json();
         const list = Array.isArray(data) ? data : data.orders || [];
-        const pending = list.find((o) => o.status === 'DISPATCHING' || o.status === 'CREATED');
+        const pending = list.find(
+          (o) =>
+            o.status === 'PLACED' ||
+            o.status === 'DISPATCHING' ||
+            o.status === 'CREATED' ||
+            o.status === 'DRIVER_ASSIGNED'
+        );
         if (pending) {
           setOffer({
             id: pending.id,
-            type: pending.orderType || 'RIDE',
+            type: pending.orderType || pending.order_type || 'RIDE',
             rider: pending.riderName || 'Rider',
             rating: '4.9',
-            pickup: pending.pickupAddress || 'Jaipur',
-            dropoff: pending.dropoffAddress || 'Ajmer',
-            pickupLat: pending.pickupLat || 26.9124,
-            pickupLng: pending.pickupLng || 75.7873,
-            dropoffLat: pending.dropoffLat || 26.4499,
-            dropoffLng: pending.dropoffLng || 74.6399,
-            fare: pending.fare || 150,
+            pickup: pending.pickupAddress || pending.pickup_address || 'Jaipur',
+            dropoff: pending.dropoffAddress || pending.dropoff_address || 'Ajmer',
+            pickupLat: pending.pickupLat ?? pending.pickup_lat ?? 26.9124,
+            pickupLng: pending.pickupLng ?? pending.pickup_lng ?? 75.7873,
+            dropoffLat: pending.dropoffLat ?? pending.dropoff_lat ?? 26.4499,
+            dropoffLng: pending.dropoffLng ?? pending.dropoff_lng ?? 74.6399,
+            fare: pending.fareAmount ?? pending.fare_amount ?? pending.fare ?? 150,
             distance: 'Live',
           });
         }
@@ -158,7 +304,7 @@ export default function App() {
       }
     }, 3000);
     return () => clearInterval(timer);
-  }, [online, activeTrip]);
+  }, [online, activeTrip, token]);
 
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
@@ -215,8 +361,11 @@ export default function App() {
     try {
       await fetch(`${API_BASE}/orders/${offer.id}/assign-driver`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ driverId: DRIVER_ID }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ driverId }),
       });
     } catch {
       // Ignore if offline
@@ -236,7 +385,10 @@ export default function App() {
     try {
       await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ targetStatus }),
       });
     } catch {
@@ -249,8 +401,11 @@ export default function App() {
     try {
       await fetch(`${API_BASE}/orders/${activeTrip.id}/transition`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetStatus: 'COMPLETED' }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ targetStatus: 'DELIVERED' }),
       });
     } catch {
       // Ignore if offline
@@ -378,7 +533,7 @@ export default function App() {
               {tripStage === 'EN_ROUTE' && (
                 <button
                   type="button"
-                  onClick={() => updateOrderStage('ARRIVED', 'DRIVER_ARRIVED')}
+                  onClick={() => updateOrderStage('ARRIVED', 'PREPARING_OR_ENROUTE')}
                   className="w-full py-3 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 transition-colors"
                 >
                   Arrived at Pickup
@@ -387,7 +542,7 @@ export default function App() {
               {tripStage === 'ARRIVED' && (
                 <button
                   type="button"
-                  onClick={() => updateOrderStage('IN_PROGRESS', 'IN_PROGRESS')}
+                  onClick={() => updateOrderStage('IN_PROGRESS', 'PICKED_UP')}
                   className="w-full py-3 rounded-xl bg-white text-black text-sm font-semibold hover:bg-neutral-200 transition-colors flex items-center justify-center gap-2"
                 >
                   <Navigation className="w-4 h-4" />

@@ -32,6 +32,8 @@ export function AppProvider({ children }) {
   );
 
   const socketRef = useRef(null);
+  const activeOrderIdRef = useRef(null);
+  const lastNotifiedStatusRef = useRef({});
 
   function addToast(title, message = '', type = 'info') {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -104,7 +106,7 @@ export function AppProvider({ children }) {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, phone, password, role: 'RIDER' }),
+        body: JSON.stringify({ fullName: name, name, email, phone, password, role: 'RIDER' }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.token) {
@@ -171,23 +173,35 @@ export function AppProvider({ children }) {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.order) {
-        const order = data.order;
+        const raw = data.order;
+        const order = {
+          ...raw,
+          orderType: raw.orderType || raw.order_type || payload.orderType || 'RIDE',
+          pickupAddress: raw.pickupAddress || raw.pickup_address || payload.pickupAddress || 'Pickup',
+          dropoffAddress: raw.dropoffAddress || raw.dropoff_address || payload.dropoffAddress || 'Dropoff',
+          pickupLat: raw.pickupLat ?? raw.pickup_lat ?? Number(payload.pickupLat),
+          pickupLng: raw.pickupLng ?? raw.pickup_lng ?? Number(payload.pickupLng),
+          dropoffLat: raw.dropoffLat ?? raw.dropoff_lat ?? Number(payload.dropoffLat),
+          dropoffLng: raw.dropoffLng ?? raw.dropoff_lng ?? Number(payload.dropoffLng),
+          fare: Number(raw.fareAmount ?? raw.fare_amount ?? payload.fare ?? 120),
+          vehicleName: raw.vehicleType || payload.vehicleName || 'RideBook Go',
+        };
         setActiveOrder(order);
         setDriverLocation(null);
         setHistory((prev) => [
           {
             id: order.id,
-            type: order.orderType || payload.orderType || 'RIDE',
-            pickup: order.pickupAddress || payload.pickupAddress,
-            dropoff: order.dropoffAddress || payload.dropoffAddress,
-            fare: order.fareAmount || payload.fare || 120,
-            status: order.status || 'DISPATCHING',
-            vehicle: payload.vehicleName || 'RideBook Go',
+            type: order.orderType,
+            pickup: order.pickupAddress,
+            dropoff: order.dropoffAddress,
+            fare: order.fare,
+            status: order.status || 'PLACED',
+            vehicle: order.vehicleName,
             date: 'Just now',
           },
           ...prev,
         ]);
-        pushNotification('Ride requested', `Finding a driver near ${payload.pickupAddress}`);
+        pushNotification('Ride requested', `Finding a driver near ${order.pickupAddress}`);
         addToast('Ride requested', 'Connecting you with a nearby driver...', 'success');
         return order;
       }
@@ -221,6 +235,11 @@ export function AppProvider({ children }) {
     addToast('Ride cancelled', 'Your ride has been cancelled.', 'info');
   }
 
+  function dismissActiveOrder() {
+    setActiveOrder(null);
+    setDriverLocation(null);
+  }
+
   // Load real order history from backend when authenticated
   useEffect(() => {
     if (!token) return;
@@ -233,13 +252,13 @@ export function AppProvider({ children }) {
           setHistory(
             data.orders.map((o) => ({
               id: o.id,
-              type: o.orderType || 'RIDE',
-              pickup: o.pickupAddress || 'Pickup',
-              dropoff: o.dropoffAddress || 'Dropoff',
-              fare: o.fareAmount || 0,
+              type: o.orderType || o.order_type || 'RIDE',
+              pickup: o.pickupAddress || o.pickup_address || 'Pickup',
+              dropoff: o.dropoffAddress || o.dropoff_address || 'Dropoff',
+              fare: Number(o.fareAmount ?? o.fare_amount ?? 0),
               status: o.status,
               vehicle: o.vehicleType || 'RideBook Go',
-              date: o.createdAt ? new Date(o.createdAt).toLocaleString() : 'Recent',
+              date: (o.createdAt || o.created_at) ? new Date(o.createdAt || o.created_at).toLocaleString() : 'Recent',
             }))
           );
         }
@@ -253,8 +272,8 @@ export function AppProvider({ children }) {
     socketRef.current = socket;
     socket.on('connect', () => {
       setWsStatus('connected');
-      if (activeOrder?.id) {
-        socket.emit('order:subscribe', { orderId: activeOrder.id });
+      if (activeOrderIdRef.current) {
+        socket.emit('order:subscribe', { orderId: activeOrderIdRef.current });
       }
     });
     socket.on('disconnect', () => setWsStatus('disconnected'));
@@ -268,7 +287,7 @@ export function AppProvider({ children }) {
     const handleOrderUpdate = (update) => {
       if (!update) return;
       const orderId = update.orderId || update.id;
-      const newStatus = update.status || update.targetStatus;
+      const newStatus = update.currentStatus || update.status || update.targetStatus;
       setActiveOrder((prev) => {
         if (!prev || (orderId && prev.id !== orderId)) return prev;
         return {
@@ -282,23 +301,33 @@ export function AppProvider({ children }) {
         setHistory((prev) =>
           prev.map((item) => (item.id === orderId ? { ...item, status: newStatus } : item))
         );
-        const stageMessages = {
-          DISPATCHING: ['Finding driver', 'Searching for a nearby driver...'],
-          DRIVER_ASSIGNED: ['Driver assigned', 'Your driver is on the way to your pickup!'],
-          DRIVER_ARRIVED: ['Driver arrived', 'Your driver has arrived at the pickup point.'],
-          IN_PROGRESS: ['Trip started', 'You are on your way to the destination.'],
-          COMPLETED: ['Ride completed', 'You have arrived! Thanks for riding with RideBook.'],
-          CANCELLED: ['Ride cancelled', 'This ride has been cancelled.'],
-        };
-        const [title, msg] = stageMessages[newStatus] || ['Ride update', `Status: ${newStatus}`];
-        pushNotification(title, msg);
-        addToast(title, msg, newStatus === 'COMPLETED' ? 'success' : 'info');
-        if (newStatus === 'COMPLETED' || newStatus === 'CANCELLED') {
+        if (lastNotifiedStatusRef.current[orderId] !== newStatus) {
+          lastNotifiedStatusRef.current[orderId] = newStatus;
+          const stageMessages = {
+            PLACED: ['Ride requested', 'Searching for a nearby driver...'],
+            DISPATCHING: ['Finding driver', 'Searching for a nearby driver...'],
+            ACCEPTED: ['Ride confirmed', 'Driver accepted your ride and is on the way to pickup!'],
+            DRIVER_ASSIGNED: ['Ride confirmed', 'Your driver is on the way to your pickup!'],
+            PREPARING_OR_ENROUTE: ['Driver arrived', 'Your driver has arrived at the pickup point.'],
+            DRIVER_ARRIVED: ['Driver arrived', 'Your driver has arrived at the pickup point.'],
+            PICKED_UP: ['Ride started', 'Your trip has started! You are on your way to the destination.'],
+            IN_PROGRESS: ['Ride started', 'You are on your way to the destination.'],
+            DELIVERED: ['Ride finished', 'You have arrived at your destination! Thanks for riding with RideBook.'],
+            COMPLETED: ['Ride finished', 'You have arrived at your destination! Thanks for riding with RideBook.'],
+            CANCELLED: ['Ride cancelled', 'This ride has been cancelled.'],
+          };
+          const [title, msg] = stageMessages[newStatus] || ['Ride update', `Status: ${newStatus}`];
+          pushNotification(title, msg);
+          const isSuccess = ['ACCEPTED', 'DRIVER_ASSIGNED', 'PICKED_UP', 'IN_PROGRESS', 'DELIVERED', 'COMPLETED'].includes(newStatus);
+          addToast(title, msg, isSuccess ? 'success' : 'info');
+        }
+        if (newStatus === 'DELIVERED' || newStatus === 'COMPLETED' || newStatus === 'CANCELLED') {
           setDriverLocation(null);
         }
       }
     };
 
+    socket.on('order:status:update', handleOrderUpdate);
     socket.on('order:status', handleOrderUpdate);
     socket.on('order:updated', handleOrderUpdate);
     socket.on('driver:assigned', handleOrderUpdate);
@@ -310,10 +339,63 @@ export function AppProvider({ children }) {
   }, [token]);
 
   useEffect(() => {
+    activeOrderIdRef.current = activeOrder?.id || null;
     if (socketRef.current?.connected && activeOrder?.id) {
       socketRef.current.emit('order:subscribe', { orderId: activeOrder.id });
     }
   }, [activeOrder?.id]);
+
+  // Fallback status sync while an order is active so UI never stays stale if a WS event is missed
+  useEffect(() => {
+    const orderId = activeOrder?.id;
+    const status = activeOrder?.status;
+    if (!token || !orderId) return;
+    if (status === 'DELIVERED' || status === 'COMPLETED' || status === 'CANCELLED') return;
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/orders/${orderId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const o = data?.order;
+        if (!o?.status) return;
+        setActiveOrder((prev) => {
+          if (!prev || prev.id !== orderId || prev.status === o.status) return prev;
+          return {
+            ...prev,
+            status: o.status,
+            driverId: o.driver_id || o.driverId || prev.driverId,
+          };
+        });
+        if (lastNotifiedStatusRef.current[orderId] !== o.status) {
+          lastNotifiedStatusRef.current[orderId] = o.status;
+          const stageMessages = {
+            PLACED: ['Ride requested', 'Searching for a nearby driver...'],
+            ACCEPTED: ['Ride confirmed', 'Driver accepted your ride and is on the way to pickup!'],
+            PREPARING_OR_ENROUTE: ['Driver arrived', 'Your driver has arrived at the pickup point.'],
+            PICKED_UP: ['Ride started', 'Your trip has started! You are on your way to the destination.'],
+            DELIVERED: ['Ride finished', 'You have arrived at your destination! Thanks for riding with RideBook.'],
+            CANCELLED: ['Ride cancelled', 'This ride has been cancelled.'],
+          };
+          const entry = stageMessages[o.status];
+          if (entry && o.status !== 'PLACED') {
+            pushNotification(entry[0], entry[1]);
+            const isSuccess = ['ACCEPTED', 'PICKED_UP', 'DELIVERED'].includes(o.status);
+            addToast(entry[0], entry[1], isSuccess ? 'success' : 'info');
+          }
+          if (o.status === 'DELIVERED' || o.status === 'CANCELLED') {
+            setDriverLocation(null);
+          }
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }, 2500);
+
+    return () => clearInterval(timer);
+  }, [token, activeOrder?.id, activeOrder?.status]);
 
   return (
     <AppContext.Provider
@@ -336,6 +418,7 @@ export function AppProvider({ children }) {
         logout,
         createOrder,
         cancelActiveOrder,
+        dismissActiveOrder,
       }}
     >
       {children}

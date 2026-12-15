@@ -135,6 +135,30 @@ async function bootstrap() {
       logger.debug({ driverId, socketId: socket.id }, 'Driver joined personal room');
     });
 
+    socket.on('driver:offline', async ({ driverId } = {}) => {
+      const targetId = String(driverId || socket.data.driverId || '').trim();
+      if (!targetId) return;
+      try {
+        await appRedis
+          .multi()
+          .del(REDIS_KEYS.driverHeartbeat(targetId))
+          .del(REDIS_KEYS.driverMeta(targetId))
+          .zrem(REDIS_KEYS.DRIVERS_GEO, targetId)
+          .exec();
+        await appRedis.publish(
+          REDIS_KEYS.WS_BROADCAST_CHANNEL,
+          JSON.stringify({
+            room: 'ops:live',
+            event: 'driver:offline',
+            payload: { driverId: targetId, timestamp: Date.now() },
+          })
+        );
+        logger.debug({ driverId: targetId }, 'Driver marked offline');
+      } catch (err) {
+        logger.warn({ err: err.message, driverId: targetId }, 'Failed to mark driver offline');
+      }
+    });
+
     socket.on('order:subscribe', ({ orderId }) => {
       if (!orderId) return;
       socket.join(`order:${orderId}`);
@@ -159,6 +183,7 @@ async function bootstrap() {
           activeOrderId: ping.activeOrderId || null,
           timestamp: Number(ping.timestamp || Date.now()),
           simulateSpoof: Boolean(ping.simulateSpoof),
+          isSimulator: Boolean(ping.isSimulator),
         };
 
         await producer.send({

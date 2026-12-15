@@ -6,7 +6,7 @@ function createCarIcon(heading = 0) {
   return L.divIcon({
     className: 'custom-car-marker',
     html: `
-      <div style="transform: rotate(${heading}deg); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.32));">
+      <div class="car-rotator" style="transform: rotate(${heading}deg); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.32));">
         <svg viewBox="0 0 40 40" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="6" y="9" width="3" height="7" rx="1.5" fill="#171717"/>
           <rect x="31" y="9" width="3" height="7" rx="1.5" fill="#171717"/>
@@ -67,6 +67,8 @@ export default function RideMap({
   const driverMarkerRef = useRef(null);
   const routeLineRef = useRef(null);
   const driverRouteLineRef = useRef(null);
+  const animFrameRef = useRef(null);
+  const currentCarStateRef = useRef(null);
 
   useEffect(() => {
     if (!mapElRef.current || mapRef.current) return;
@@ -112,7 +114,6 @@ export default function RideMap({
     if (pickupMarkerRef.current) pickupMarkerRef.current.remove();
     if (dropoffMarkerRef.current) dropoffMarkerRef.current.remove();
     if (routeLineRef.current) routeLineRef.current.remove();
-    if (driverRouteLineRef.current) driverRouteLineRef.current.remove();
 
     pickupMarkerRef.current = L.marker([pickup.lat, pickup.lng], {
       icon: createPinIcon('pickup', pickup.name),
@@ -147,12 +148,17 @@ export default function RideMap({
     } else {
       map.setView([pickup.lat, pickup.lng], 14);
     }
-  }, [pickup, dropoff, activeOrder]);
+  }, [pickup, dropoff]);
 
-  // Live driver marker & stage-based route movement
+  // Live driver marker & stage-based route movement with smooth interpolation
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
 
     if (!driverLocation) {
       if (driverMarkerRef.current) {
@@ -163,38 +169,113 @@ export default function RideMap({
         driverRouteLineRef.current.remove();
         driverRouteLineRef.current = null;
       }
+      currentCarStateRef.current = null;
       return;
     }
 
-    const pos = [driverLocation.lat, driverLocation.lng];
-    if (driverMarkerRef.current) {
-      driverMarkerRef.current.setLatLng(pos);
-      driverMarkerRef.current.setIcon(createCarIcon(driverLocation.heading || 0));
-    } else {
-      driverMarkerRef.current = L.marker(pos, {
-        icon: createCarIcon(driverLocation.heading || 0),
-      }).addTo(map);
-    }
+    const targetLat = driverLocation.lat;
+    const targetLng = driverLocation.lng;
+    const targetHeading = driverLocation.heading || 0;
+    const status = activeOrder?.status;
 
-    if (driverRouteLineRef.current) {
+    const getRouteTarget = () => {
+      if (
+        status === 'ACCEPTED' ||
+        status === 'DRIVER_ASSIGNED' ||
+        status === 'EN_ROUTE' ||
+        status === 'PREPARING_OR_ENROUTE' ||
+        status === 'DRIVER_ARRIVED'
+      ) {
+        return { latlng: [pickup.lat, pickup.lng], style: { color: '#2563eb', weight: 4, dashArray: '6, 8', opacity: 0.9 } };
+      }
+      if ((status === 'PICKED_UP' || status === 'IN_PROGRESS') && dropoff) {
+        return { latlng: [dropoff.lat, dropoff.lng], style: { color: '#16a34a', weight: 4, opacity: 0.95 } };
+      }
+      return null;
+    };
+
+    const routeTarget = getRouteTarget();
+    if (!routeTarget && driverRouteLineRef.current) {
       driverRouteLineRef.current.remove();
       driverRouteLineRef.current = null;
     }
 
-    const status = activeOrder?.status;
-    if (status === 'DRIVER_ASSIGNED' || status === 'EN_ROUTE') {
-      driverRouteLineRef.current = L.polyline(
-        [pos, [pickup.lat, pickup.lng]],
-        { color: '#2563eb', weight: 4, dashArray: '6, 8', opacity: 0.9 }
-      ).addTo(map);
-    } else if (status === 'IN_PROGRESS' && dropoff) {
-      driverRouteLineRef.current = L.polyline(
-        [pos, [dropoff.lat, dropoff.lng]],
-        { color: '#16a34a', weight: 4, opacity: 0.95 }
-      ).addTo(map);
+    if (!driverMarkerRef.current || !currentCarStateRef.current) {
+      const pos = [targetLat, targetLng];
+      driverMarkerRef.current = L.marker(pos, {
+        icon: createCarIcon(targetHeading),
+      }).addTo(map);
+      currentCarStateRef.current = { lat: targetLat, lng: targetLng, heading: targetHeading };
+      if (routeTarget) {
+        if (driverRouteLineRef.current) {
+          driverRouteLineRef.current.setLatLngs([pos, routeTarget.latlng]);
+          driverRouteLineRef.current.setStyle(routeTarget.style);
+        } else {
+          driverRouteLineRef.current = L.polyline([pos, routeTarget.latlng], routeTarget.style).addTo(map);
+        }
+      }
+      map.panTo(pos, { animate: true, duration: 0.6 });
+      return;
     }
 
-    map.panTo(pos, { animate: true, duration: 0.6 });
+    const startState = { ...currentCarStateRef.current };
+    if (routeTarget) {
+      if (driverRouteLineRef.current) {
+        driverRouteLineRef.current.setLatLngs([[startState.lat, startState.lng], routeTarget.latlng]);
+        driverRouteLineRef.current.setStyle(routeTarget.style);
+      } else {
+        driverRouteLineRef.current = L.polyline(
+          [[startState.lat, startState.lng], routeTarget.latlng],
+          routeTarget.style
+        ).addTo(map);
+      }
+    }
+
+    // Shortest-angle interpolation for heading
+    const deltaHeading = ((targetHeading - startState.heading + 540) % 360) - 180;
+    // Slightly longer than the 500ms GPS tick so motion is continuous, slow, and smooth
+    const duration = 520;
+    const startTime = performance.now();
+
+    const animate = (now) => {
+      const elapsed = now - startTime;
+      const t = Math.min(elapsed / duration, 1);
+
+      const lat = startState.lat + (targetLat - startState.lat) * t;
+      const lng = startState.lng + (targetLng - startState.lng) * t;
+      const heading = startState.heading + deltaHeading * t;
+
+      currentCarStateRef.current = { lat, lng, heading };
+      if (driverMarkerRef.current) {
+        driverMarkerRef.current.setLatLng([lat, lng]);
+        const el = driverMarkerRef.current.getElement();
+        const rotator = el?.querySelector('.car-rotator');
+        if (rotator) {
+          rotator.style.transform = `rotate(${heading}deg)`;
+        }
+      }
+      if (driverRouteLineRef.current && routeTarget) {
+        driverRouteLineRef.current.setLatLngs([[lat, lng], routeTarget.latlng]);
+      }
+
+      if (t < 1) {
+        animFrameRef.current = requestAnimationFrame(animate);
+      } else {
+        animFrameRef.current = null;
+      }
+    };
+
+    animFrameRef.current = requestAnimationFrame(animate);
+    if (!map.getBounds().pad(-0.15).contains([targetLat, targetLng])) {
+      map.panTo([targetLat, targetLng], { animate: true, duration: 1.0, easeLinearity: 1 });
+    }
+
+    return () => {
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+    };
   }, [driverLocation, activeOrder?.status, pickup, dropoff]);
 
   return (
@@ -202,8 +283,8 @@ export default function RideMap({
       <div ref={mapElRef} className="w-full h-full min-h-[420px] lg:min-h-[560px]" />
 
       {pinMode && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-black text-white text-xs font-semibold px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
-          <LocateFixed className="w-3.5 h-3.5 text-amber-300" />
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-white text-neutral-900 border border-neutral-200 text-xs font-semibold px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
+          <LocateFixed className="w-3.5 h-3.5 text-amber-600" />
           <span>Click anywhere on the map to set {pinMode} location</span>
         </div>
       )}

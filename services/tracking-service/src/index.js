@@ -119,6 +119,19 @@ async function projectOrderEvent(envelope) {
       },
     })
   );
+  await redis.publish(
+    REDIS_KEYS.WS_BROADCAST_CHANNEL,
+    JSON.stringify({
+      room: 'ops:live',
+      event: 'order:status:update',
+      payload: {
+        orderId: plain.orderId,
+        currentStatus: plain.currentStatus,
+        stateVersion: plain.stateVersion,
+        driverId: plain.driverId,
+      },
+    })
+  );
 
   metrics.inc('cqrs_order_events_projected_total', 1);
 }
